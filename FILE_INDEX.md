@@ -49,7 +49,8 @@
 │   └── utils/                         # 工具模組
 │       ├── __init__.py
 │       ├── config.py                  # 配置管理（Pydantic）
-│       └── neo4j_client.py            # Neo4j 客戶端（~180 行）
+│       ├── neo4j_client.py            # Neo4j 客戶端（~180 行）
+│       └── label_normalizer.py        # LLM 標籤收斂工具
 │
 ├── 🎨 配置模組（config/）
 │   ├── __init__.py

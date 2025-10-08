@@ -8,6 +8,7 @@ import sys
 sys.path.append(str(Path(__file__).parent.parent.parent))
 
 from config.schema import ExtractionResult, get_node_label, to_cypher_properties
+from src.utils.label_normalizer import normalize_labels
 from src.utils.neo4j_client import neo4j_client
 
 
@@ -52,7 +53,7 @@ class KGBuilder:
         base_label = labels[0]  # 主標籤用於去重
         node_id = self._get_node_id(node)
 
-        extra_labels = [label for label in labels[1:] if label]
+        extra_labels = normalize_labels(base_label, labels[1:])
         is_new_node = node_id not in self.seen_nodes[base_label]
 
         props = to_cypher_properties(node)

@@ -92,6 +92,7 @@ uv run python scripts/fetch_financial_news.py --page-size 30
 - 使用 OpenAI GPT-4o-mini 自動生成語義豐富標籤
 - 成本極低：處理 130 個文件僅需 ~$0.025 USD
 - 支援標籤查詢：`MATCH (p:資深理專) RETURN p`
+- 內建標籤收斂：自動將相近標籤彙整為 15 個人物類別、20 個事件類別（其餘歸為「其他」）
 
 ## 子圖檢索流程
 

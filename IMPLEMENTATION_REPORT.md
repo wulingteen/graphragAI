@@ -78,6 +78,7 @@ news.json: 30 筆
   - 關係權重計算
   - 度中心性（Degree Centrality）
   - 社群偵測（選填，需 APOC）
+- ✨ 標籤收斂：`src/utils/label_normalizer.py` 將 LLM 產生的相似標籤整併，最終僅保留 15 個人物類別與 20 個事件類別，其餘統一為「其他」
 - ✅ Schema 約束與索引
 
 **Cypher 範例**：
