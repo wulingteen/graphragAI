@@ -9,7 +9,7 @@ from typing import List, Dict
 class SyntheticDataGenerator:
     """合成資料生成器"""
 
-    def __init__(self, output_dir: Path = Path("./raw")):
+    def __init__(self, output_dir: Path = Path("data/raw")):
         self.output_dir = output_dir
         self.output_dir.mkdir(exist_ok=True, parents=True)
 

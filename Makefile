@@ -21,15 +21,15 @@ install:
 	uv run python -m spacy download zh_core_web_sm
 
 start:
-	docker-compose up -d
+	docker compose up -d
 	@echo "✓ Neo4j 啟動中... 請等待 10 秒後前往 http://localhost:7474"
 	@sleep 10
 
 stop:
-	docker-compose down
+	docker compose down
 
 clean:
-	docker-compose down -v
+	docker compose down -v
 	rm -rf data/processed/* data/graphs/* data/indexes/* reports/*
 	find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 
