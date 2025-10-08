@@ -1,0 +1,39 @@
+# Environment
+.env
+.venv/
+venv/
+*.pyc
+__pycache__/
+
+# Data & Outputs
+data/raw/*
+data/processed/*
+data/graphs/*
+data/indexes/*
+reports/*
+!data/.gitkeep
+!reports/.gitkeep
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Jupyter
+.ipynb_checkpoints/
+notebooks/.ipynb_checkpoints/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Neo4j
+neo4j_data/
+neo4j_logs/
+
+# Logs
+*.log
+logs/

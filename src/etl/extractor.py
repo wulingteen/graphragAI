@@ -1,0 +1,319 @@
+"""ETL 抽取器：從對話與新聞抽取實體與關係"""
+import re
+import json
+from typing import List, Dict, Tuple
+from datetime import datetime
+from pathlib import Path
+import sys
+
+sys.path.append(str(Path(__file__).parent.parent.parent))
+
+from config.schema import (
+    Person, PersonRole, Event, EventType, Time, Emotion, EmotionPolarity,
+    Doc, Relationship, RelationType, ExtractionResult
+)
+
+
+class SimpleExtractor:
+    """簡化版抽取器（基於規則）"""
+
+    def __init__(self):
+        # 情緒關鍵字
+        self.emotion_keywords = {
+            EmotionPolarity.POSITIVE: ["滿意", "感謝", "不錯", "很好", "太棒了", "專業", "細心", "賺到"],
+            EmotionPolarity.NEUTRAL: ["了解", "知道", "好的", "可以", "建議", "規劃"],
+            EmotionPolarity.NEGATIVE: ["擔心", "不滿", "失望", "虧", "風險", "慢", "沒提早"],
+        }
+
+        # 事件類型關鍵字
+        self.event_keywords = {
+            EventType.INQUIRY: ["了解", "詢問", "請問", "想知道", "怎麼", "什麼", "適合", "?", "？"],
+            EventType.RECOMMENDATION: ["建議", "推薦", "配置", "選擇", "適合", "不錯"],
+            EventType.TRANSACTION: ["買", "申購", "贖回", "加碼", "試試"],
+            EventType.DISCLOSURE: ["風險", "規定", "必須告知", "不是保本", "管理費", "過去績效"],
+            EventType.COMPLAINT: ["虧", "慢", "沒提早", "怎麼", "為什麼"],
+            EventType.PRAISE: ["謝謝", "感謝", "專業", "細心", "太棒"],
+        }
+
+        # 金融產品關鍵字
+        self.product_pattern = re.compile(
+            r"(基金|債券|股票|定存|ETF|保單|商品|存摺|外幣|REITs|黃金|美元|台股|科技股|平衡型|高收益)"
+        )
+
+        # 金額模式
+        self.amount_pattern = re.compile(r"(\d+)萬")
+
+    def detect_emotion(self, text: str) -> Tuple[EmotionPolarity, float]:
+        """偵測情緒"""
+        for polarity, keywords in self.emotion_keywords.items():
+            for keyword in keywords:
+                if keyword in text:
+                    # 簡單強度計算
+                    intensity = min(1.0, len([k for k in keywords if k in text]) * 0.3)
+                    return polarity, intensity
+        return EmotionPolarity.NEUTRAL, 0.5
+
+    def detect_event_type(self, text: str, turn_type: str = None) -> EventType:
+        """偵測事件類型"""
+        # 優先使用標註的類型
+        if turn_type:
+            type_map = {
+                "詢問": EventType.INQUIRY,
+                "推薦": EventType.RECOMMENDATION,
+                "交易": EventType.TRANSACTION,
+                "揭露": EventType.DISCLOSURE,
+                "抱怨": EventType.COMPLAINT,
+                "讚揚": EventType.PRAISE,
+            }
+            if turn_type in type_map:
+                return type_map[turn_type]
+
+        # 關鍵字匹配
+        scores = {}
+        for event_type, keywords in self.event_keywords.items():
+            score = sum(1 for kw in keywords if kw in text)
+            if score > 0:
+                scores[event_type] = score
+
+        return max(scores, key=scores.get) if scores else EventType.INQUIRY
+
+    def extract_amount(self, text: str) -> float:
+        """抽取金額"""
+        match = self.amount_pattern.search(text)
+        if match:
+            return float(match.group(1)) * 10000  # 萬元轉元
+        return None
+
+    def extract_product(self, text: str) -> str:
+        """抽取產品名稱"""
+        match = self.product_pattern.search(text)
+        return match.group(0) if match else None
+
+    def extract_conversation(self, conv: Dict) -> ExtractionResult:
+        """抽取對話資料"""
+        doc = Doc(
+            doc_id=conv["doc_id"],
+            title=conv["title"],
+            source=conv["source"],
+            spans=[turn["text"] for turn in conv["turns"]],
+            created_at=conv["created_at"]
+        )
+
+        persons = []
+        events = []
+        times = []
+        emotions = []
+        relationships = []
+
+        # 抽取人員
+        advisor = Person(
+            name=conv["advisor"],
+            role=PersonRole.ADVISOR,
+            persona_tags=["專業"]
+        )
+        client = Person(
+            name=conv["client"],
+            role=PersonRole.CLIENT,
+            persona_tags=[]
+        )
+        persons = [advisor, client]
+
+        # 抽取每個對話輪次
+        for turn in conv["turns"]:
+            # 事件
+            event_type = self.detect_event_type(turn["text"], turn.get("type"))
+            product = self.extract_product(turn["text"])
+            amount = self.extract_amount(turn["text"])
+
+            event = Event(
+                event_id=f"{conv['doc_id']}_turn{turn['turn']}",
+                type=event_type,
+                topic=turn.get("type", "對話"),
+                amount=amount,
+                product=product or conv.get("product"),
+                description=turn["text"][:50]
+            )
+            events.append(event)
+
+            # 時間
+            time = Time(
+                ts=turn["timestamp"],
+                granularity="minute"
+            )
+            times.append(time)
+
+            # 情緒
+            polarity, intensity = self.detect_emotion(turn["text"])
+            emotion = Emotion(
+                polarity=polarity,
+                intensity=intensity,
+                keywords=[kw for kw in self.emotion_keywords[polarity] if kw in turn["text"]]
+            )
+            emotions.append(emotion)
+
+            # 關係：Person -> Event
+            speaker = advisor if turn["role"] == "理專" else client
+            relationships.append(Relationship(
+                type=RelationType.MENTIONS,
+                source_id=speaker.name,
+                target_id=event.event_id,
+                weight=1.0
+            ))
+
+            # 關係：Event -> Time
+            relationships.append(Relationship(
+                type=RelationType.OCCURS_AT,
+                source_id=event.event_id,
+                target_id=time.ts,
+                weight=1.0
+            ))
+
+            # 關係：Person -> Emotion
+            if intensity > 0.3:
+                relationships.append(Relationship(
+                    type=RelationType.FEELS,
+                    source_id=speaker.name,
+                    target_id=f"{polarity.value}_{intensity}",
+                    weight=intensity
+                ))
+
+        # 關係：Person <-> Person
+        relationships.append(Relationship(
+            type=RelationType.INTERACTS_WITH,
+            source_id=advisor.name,
+            target_id=client.name,
+            weight=float(len(conv["turns"]))
+        ))
+
+        # 關係：Doc -> Event/Person
+        for event in events:
+            relationships.append(Relationship(
+                type=RelationType.ABOUT,
+                source_id=doc.doc_id,
+                target_id=event.event_id,
+                weight=0.8
+            ))
+
+        # 時序關係：Event BEFORE/AFTER Event
+        for i in range(len(events) - 1):
+            relationships.append(Relationship(
+                type=RelationType.BEFORE,
+                source_id=events[i].event_id,
+                target_id=events[i + 1].event_id,
+                weight=1.0
+            ))
+
+        return ExtractionResult(
+            doc=doc,
+            persons=persons,
+            events=events,
+            times=times,
+            emotions=emotions,
+            relationships=relationships
+        )
+
+    def extract_news(self, news: Dict) -> ExtractionResult:
+        """抽取新聞資料（簡化版）"""
+        doc = Doc(
+            doc_id=news["doc_id"],
+            title=news["title"],
+            source=news["source"],
+            spans=[news["content"]],
+            created_at=news["created_at"]
+        )
+
+        persons = []
+        for name in news.get("mentions", []):
+            # 簡單判斷角色（實際需 NER）
+            role = PersonRole.ADVISOR if any(x in name for x in ["林", "陳", "王", "張", "李"]) else PersonRole.CLIENT
+            persons.append(Person(name=name, role=role, persona_tags=[]))
+
+        # 簡化：將新聞視為一個 Event
+        event = Event(
+            event_id=f"{news['doc_id']}_main",
+            type=EventType.INQUIRY,
+            topic=news["title"],
+            description=news["content"][:100]
+        )
+
+        time = Time(ts=news["created_at"], granularity="day")
+
+        relationships = [
+            Relationship(
+                type=RelationType.ABOUT,
+                source_id=doc.doc_id,
+                target_id=event.event_id,
+                weight=1.0
+            )
+        ]
+
+        return ExtractionResult(
+            doc=doc,
+            persons=persons,
+            events=[event],
+            times=[time],
+            emotions=[],
+            relationships=relationships
+        )
+
+
+def process_dataset(conversations_path: Path, news_path: Path, output_dir: Path):
+    """處理整個資料集"""
+    extractor = SimpleExtractor()
+    output_dir.mkdir(exist_ok=True, parents=True)
+
+    results = []
+
+    # 處理對話
+    print("📝 處理對話資料...")
+    with open(conversations_path, "r", encoding="utf-8") as f:
+        conversations = json.load(f)
+
+    for conv in conversations:
+        result = extractor.extract_conversation(conv)
+        results.append(result)
+
+    print(f"✓ 已處理 {len(conversations)} 筆對話")
+
+    # 處理新聞
+    print("📰 處理新聞資料...")
+    with open(news_path, "r", encoding="utf-8") as f:
+        news_list = json.load(f)
+
+    for news in news_list:
+        result = extractor.extract_news(news)
+        results.append(result)
+
+    print(f"✓ 已處理 {len(news_list)} 筆新聞")
+
+    # 儲存結果
+    output_path = output_dir / "extraction_results.json"
+    with open(output_path, "w", encoding="utf-8") as f:
+        json.dump(
+            [r.model_dump(mode="json") for r in results],
+            f,
+            ensure_ascii=False,
+            indent=2
+        )
+
+    print(f"✓ 抽取結果已儲存至 {output_path}")
+    print(f"📊 統計：{len(results)} 個文件，包含：")
+
+    total_persons = sum(len(r.persons) for r in results)
+    total_events = sum(len(r.events) for r in results)
+    total_relations = sum(len(r.relationships) for r in results)
+
+    print(f"  - {total_persons} 個人員")
+    print(f"  - {total_events} 個事件")
+    print(f"  - {total_relations} 個關係")
+
+    return results
+
+
+if __name__ == "__main__":
+    base_dir = Path(__file__).parent.parent.parent / "data"
+    results = process_dataset(
+        conversations_path=base_dir / "raw" / "conversations.json",
+        news_path=base_dir / "raw" / "news.json",
+        output_dir=base_dir / "processed"
+    )

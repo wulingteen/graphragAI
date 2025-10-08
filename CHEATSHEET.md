@@ -1,0 +1,235 @@
+# GraphRAG 專案速查表
+
+## 🚀 快速啟動（5 分鐘）
+
+```bash
+# 1. 安裝依賴
+uv venv && uv pip install pydantic python-dotenv neo4j
+
+# 2. 生成資料
+uv run python data/generate_synthetic_data.py
+
+# 3. ETL 抽取
+uv run python src/etl/extractor.py
+
+# 4. 啟動 Neo4j
+make start
+
+# 5. 建構知識圖譜
+uv run python src/kg/builder.py --reset
+
+# 6. 執行 Demo
+make demo
+```
+
+---
+
+## 📂 檔案說明
+
+| 檔案 | 用途 |
+|------|------|
+| `.env.sample` | 環境變數範本（複製為 `.env`） |
+| `docker-compose.yml` | Neo4j 容器配置 |
+| `data/generate_synthetic_data.py` | 生成台灣理專對話資料 |
+| `src/etl/extractor.py` | ETL 抽取器（NER/RE） |
+| `src/kg/builder.py` | 知識圖譜建構器 |
+| `src/demo.py` | 互動式 Demo |
+| `src/utils/neo4j_client.py` | Neo4j 連線客戶端 |
+| `config/schema.py` | 資料模型 Schema |
+
+---
+
+## 🛠️ 常用指令
+
+### Makefile 指令
+```bash
+make setup    # 初始化環境
+make start    # 啟動 Neo4j
+make stop     # 停止 Neo4j
+make clean    # 清理資料與容器
+make demo     # 執行 Demo
+```
+
+### 手動執行
+```bash
+# 驗證設置
+./verify_setup.sh
+
+# 測試 Neo4j 連線
+uv run python src/utils/neo4j_client.py
+
+# 清空資料庫重建
+uv run python src/kg/builder.py --reset
+
+# 查看 KG 統計
+uv run python -c "from src.utils import init_neo4j; init_neo4j()"
+```
+
+---
+
+## 🔍 Neo4j Cypher 查詢範例
+
+### 基礎查詢
+
+```cypher
+// 查看所有節點類型
+MATCH (n) RETURN DISTINCT labels(n), count(*)
+
+// 查看所有關係類型
+MATCH ()-[r]->() RETURN DISTINCT type(r), count(*)
+
+// 查看理專列表
+MATCH (p:Person {role: '理專'}) RETURN p.name
+
+// 查看客戶列表
+MATCH (p:Person {role: '客戶'}) RETURN p.name LIMIT 10
+```
+
+### 進階查詢
+
+```cypher
+// 理專推薦的產品統計
+MATCH (p:Person {role: '理專'})-[:MENTIONS]->(e:Event {type: '推薦'})
+RETURN p.name AS 理專, e.product AS 產品, count(*) AS 推薦次數
+ORDER BY 推薦次數 DESC
+
+// 客戶互動網路
+MATCH (a:Person {role: '理專'})-[r:INTERACTS_WITH]->(c:Person {role: '客戶'})
+RETURN a.name, c.name, r.weight
+ORDER BY r.weight DESC
+LIMIT 10
+
+// 2-hop 關係探索
+MATCH path = (p1:Person)-[*1..2]-(p2:Person)
+WHERE p1.name = '陳俊宏' AND p1 <> p2
+RETURN path
+LIMIT 5
+
+// 時序鏈：詢問 → 推薦 → 交易
+MATCH path = (e1:Event {type: '詢問'})-[:BEFORE]->(e2:Event {type: '推薦'})
+             -[:BEFORE]->(e3:Event {type: '交易'})
+RETURN e1.description, e2.description, e3.description
+LIMIT 3
+
+// 證據鏈追蹤
+MATCH path = (d:Doc)-[:ABOUT]->(e:Event)-[:OCCURS_AT]->(t:Time)
+WHERE d.doc_id = 'conv_0001'
+RETURN [node in nodes(path) | labels(node)[0] + ':' + coalesce(node.name, node.event_id, node.ts)]
+```
+
+### 圖演算法
+
+```cypher
+// 計算節點度數（中心性）
+MATCH (n)
+WITH n, size((n)--()) AS degree
+RETURN labels(n)[0] AS type, n.name AS name, degree
+ORDER BY degree DESC
+LIMIT 10
+
+// 尋找孤立節點
+MATCH (n)
+WHERE NOT (n)--()
+RETURN n
+
+// 刪除孤立節點
+MATCH (n)
+WHERE NOT (n)--()
+DELETE n
+```
+
+---
+
+## 🐛 故障排除
+
+### Neo4j 無法連線
+```bash
+# 檢查容器狀態
+docker ps | grep neo4j
+
+# 重啟容器
+make stop && make start
+
+# 查看日誌
+docker logs graphrag-neo4j
+```
+
+### 資料抽取失敗
+```bash
+# 檢查原始資料是否存在
+ls -lh data/raw/
+
+# 重新生成
+uv run python data/generate_synthetic_data.py
+
+# 檢查抽取結果
+uv run python -c "import json; print(len(json.load(open('data/processed/extraction_results.json'))))"
+```
+
+### KG 建構失敗
+```bash
+# 確認 Neo4j 已啟動
+uv run python src/utils/neo4j_client.py
+
+# 清空資料庫重建
+uv run python src/kg/builder.py --reset
+
+# 檢查 Neo4j Browser
+open http://localhost:7474
+```
+
+---
+
+## 📊 資料統計
+
+### 合成資料
+- 對話：100 筆
+- 新聞：30 筆
+- 總文件：130 份
+
+### ETL 輸出
+- 人員：260
+- 事件：382
+- 關係：1592
+
+### KG 規模
+- 節點：~650+（依去重結果）
+- 邊：~1500+
+- 節點類型：6 種（Person, Event, Time, Location, Emotion, Doc）
+- 關係類型：7 種（INTERACTS_WITH, MENTIONS, OCCURS_AT, ABOUT, FEELS, BEFORE, AFTER）
+
+---
+
+## 🎯 Schema 速查
+
+### 節點類型
+- **Person**: `{name, role, persona_tags}`
+- **Event**: `{event_id, type, topic, amount, product, description}`
+- **Time**: `{ts, granularity}`
+- **Location**: `{branch, region, address}`
+- **Emotion**: `{polarity, intensity, keywords}`
+- **Doc**: `{doc_id, title, source, spans, created_at}`
+
+### 關係類型
+- `INTERACTS_WITH`: Person ↔ Person（互動）
+- `MENTIONS`: Person/Event → Event/Person（提及）
+- `OCCURS_AT`: Event → Time/Location（發生於）
+- `ABOUT`: Doc → Event/Person（關於）
+- `FEELS`: Person → Emotion（感受）
+- `BEFORE`: Event → Event（之前）
+- `AFTER`: Event → Event（之後）
+
+---
+
+## 🔗 資源連結
+
+- [Neo4j Browser](http://localhost:7474)（帳密：neo4j/graphrag2024）
+- [Neo4j Cypher 文件](https://neo4j.com/docs/cypher-manual/current/)
+- [LlamaIndex 文件](https://docs.llamaindex.ai/)
+- [專案 README](./README.md)
+- [實作報告](./IMPLEMENTATION_REPORT.md)
+- [快速開始](./QUICKSTART.md)
+
+---
+
+**提示**：遇到問題先執行 `./verify_setup.sh` 檢查環境！

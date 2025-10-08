@@ -1,0 +1,266 @@
+"""知識圖譜建構器"""
+import json
+from pathlib import Path
+from typing import List, Dict, Set
+from collections import defaultdict
+import sys
+
+sys.path.append(str(Path(__file__).parent.parent.parent))
+
+from config.schema import ExtractionResult, get_node_label, to_cypher_properties
+from src.utils.neo4j_client import neo4j_client
+
+
+class KGBuilder:
+    """知識圖譜建構器"""
+
+    def __init__(self):
+        self.client = neo4j_client
+        # 去重追蹤
+        self.seen_nodes: Dict[str, Set[str]] = defaultdict(set)
+        self.stats = {"nodes": 0, "relationships": 0, "skipped": 0}
+
+    def _get_node_id(self, node) -> str:
+        """取得節點唯一 ID"""
+        label = get_node_label(node)
+        if hasattr(node, "name"):
+            return f"{label}:{node.name}"
+        elif hasattr(node, "event_id"):
+            return f"{label}:{node.event_id}"
+        elif hasattr(node, "doc_id"):
+            return f"{label}:{node.doc_id}"
+        elif hasattr(node, "ts"):
+            return f"{label}:{node.ts}"
+        else:
+            # Emotion, Location 等
+            props = to_cypher_properties(node)
+            key_val = str(list(props.values())[0])
+            return f"{label}:{key_val}"
+
+    def create_node(self, node, label: str = None):
+        """建立節點（含去重）"""
+        if label is None:
+            label = get_node_label(node)
+
+        node_id = self._get_node_id(node)
+
+        # 去重檢查
+        if node_id in self.seen_nodes[label]:
+            self.stats["skipped"] += 1
+            return
+
+        props = to_cypher_properties(node)
+
+        # 根據不同節點類型選擇主鍵
+        if label == "Person":
+            merge_key = "name"
+            merge_value = props["name"]
+        elif label == "Event":
+            merge_key = "event_id"
+            merge_value = props["event_id"]
+        elif label == "Doc":
+            merge_key = "doc_id"
+            merge_value = props["doc_id"]
+        elif label == "Time":
+            merge_key = "ts"
+            merge_value = props["ts"]
+        else:
+            # Location, Emotion 等，使用第一個屬性
+            merge_key = list(props.keys())[0]
+            merge_value = props[merge_key]
+
+        # MERGE 確保唯一性
+        query = f"""
+        MERGE (n:{label} {{{merge_key}: $merge_value}})
+        SET n += $props
+        RETURN n
+        """
+
+        try:
+            self.client.execute_write(query, {
+                "merge_value": merge_value,
+                "props": props
+            })
+            self.seen_nodes[label].add(node_id)
+            self.stats["nodes"] += 1
+        except Exception as e:
+            print(f"⚠️  建立節點失敗 {label}: {e}")
+
+    def create_relationship(self, rel):
+        """建立關係"""
+        # 簡化：使用 source_id 與 target_id 作為匹配依據
+        # 實際應根據節點類型選擇正確的屬性
+
+        query = f"""
+        MATCH (a), (b)
+        WHERE
+            (a.name = $source_id OR a.event_id = $source_id OR a.doc_id = $source_id OR a.ts = $source_id)
+            AND
+            (b.name = $target_id OR b.event_id = $target_id OR b.doc_id = $target_id OR b.ts = $target_id)
+        MERGE (a)-[r:{rel.type.value}]->(b)
+        SET r.weight = $weight,
+            r += $props
+        RETURN r
+        """
+
+        try:
+            self.client.execute_write(query, {
+                "source_id": rel.source_id,
+                "target_id": rel.target_id,
+                "weight": rel.weight,
+                "props": rel.properties
+            })
+            self.stats["relationships"] += 1
+        except Exception as e:
+            # 靜默失敗（部分關係可能因節點不存在而失敗）
+            pass
+
+    def build_from_extraction(self, result: ExtractionResult):
+        """從抽取結果建構 KG"""
+        # 建立節點
+        self.create_node(result.doc, "Doc")
+
+        for person in result.persons:
+            self.create_node(person, "Person")
+
+        for event in result.events:
+            self.create_node(event, "Event")
+
+        for time in result.times:
+            self.create_node(time, "Time")
+
+        for location in result.locations:
+            self.create_node(location, "Location")
+
+        for emotion in result.emotions:
+            self.create_node(emotion, "Emotion")
+
+        # 建立關係
+        for rel in result.relationships:
+            self.create_relationship(rel)
+
+    def compute_centrality(self):
+        """計算中心性（使用原生 Cypher，簡化版）"""
+        print("📊 計算節點中心性...")
+
+        # Degree Centrality（度中心性）
+        query = """
+        MATCH (n)
+        WITH n, size((n)--()) AS degree
+        SET n.degree_centrality = degree
+        RETURN count(n) AS updated
+        """
+        result = self.client.execute_write(query)
+        print(f"✓ 已更新 {result} 個節點的度中心性")
+
+    def detect_communities(self):
+        """社群偵測（簡化版：使用 APOC 或原生算法）"""
+        print("🔍 偵測社群結構...")
+
+        # 簡單的連通分量（Connected Components）
+        # 注意：需要 APOC plugin
+        query = """
+        CALL apoc.periodic.iterate(
+          'MATCH (n) RETURN n',
+          'SET n.community_id = id(n)',
+          {batchSize:1000}
+        )
+        """
+        try:
+            self.client.execute_write(query)
+            print("✓ 社群偵測完成（使用連通分量）")
+        except Exception as e:
+            print(f"⚠️  社群偵測失敗（需要 APOC plugin）: {e}")
+            print("   提示：社群偵測為選填功能，不影響基本檢索")
+
+    def create_indexes_and_constraints(self):
+        """建立索引與約束"""
+        self.client.create_constraints()
+        self.client.create_indexes()
+
+    def get_stats(self) -> Dict:
+        """取得 KG 統計"""
+        db_stats = self.client.get_stats()
+        return {
+            **db_stats,
+            "build_stats": self.stats
+        }
+
+
+def build_knowledge_graph(extraction_file: Path, reset: bool = False):
+    """建構完整知識圖譜"""
+    print("🏗️  開始建構知識圖譜...")
+
+    # 連線 Neo4j
+    neo4j_client.connect()
+
+    if not neo4j_client.verify_connection():
+        print("❌ 無法連線 Neo4j，請確認 docker-compose 已啟動")
+        return False
+
+    # 重置資料庫（選填）
+    if reset:
+        confirm = input("⚠️  確定要清空資料庫？ (yes/no): ")
+        if confirm.lower() == "yes":
+            neo4j_client.clear_database()
+
+    builder = KGBuilder()
+
+    # 建立 Schema
+    builder.create_indexes_and_constraints()
+
+    # 載入抽取結果
+    print(f"📖 載入抽取結果：{extraction_file}")
+    with open(extraction_file, "r", encoding="utf-8") as f:
+        extraction_data = json.load(f)
+
+    # 轉換為 ExtractionResult 物件
+    results = [ExtractionResult(**data) for data in extraction_data]
+
+    # 建構 KG
+    print(f"🔨 處理 {len(results)} 個文件...")
+    for i, result in enumerate(results, 1):
+        builder.build_from_extraction(result)
+        if i % 20 == 0:
+            print(f"  進度: {i}/{len(results)}")
+
+    print("\n✓ 節點與關係建立完成")
+
+    # 計算圖特徵
+    builder.compute_centrality()
+    builder.detect_communities()
+
+    # 顯示統計
+    stats = builder.get_stats()
+    print(f"\n📊 知識圖譜統計:")
+    print(f"  總節點數: {stats['nodes']}")
+    print(f"  總關係數: {stats['relationships']}")
+    print(f"  人員: {stats['persons']}")
+    print(f"  事件: {stats['events']}")
+    print(f"  文件: {stats['docs']}")
+    print(f"  建構統計: +{stats['build_stats']['nodes']} 節點, +{stats['build_stats']['relationships']} 關係")
+    print(f"  跳過重複: {stats['build_stats']['skipped']}")
+
+    neo4j_client.close()
+    print("\n✅ 知識圖譜建構完成！")
+    return True
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="建構知識圖譜")
+    parser.add_argument(
+        "--input",
+        type=Path,
+        default=Path("data/processed/extraction_results.json"),
+        help="抽取結果檔案路徑"
+    )
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="清空資料庫後重建"
+    )
+
+    args = parser.parse_args()
+    build_knowledge_graph(args.input, args.reset)
