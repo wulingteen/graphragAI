@@ -1,7 +1,16 @@
 """Neo4j 客戶端封裝"""
+from pathlib import Path
 from typing import List, Dict, Any, Optional
+import sys
+
 from neo4j import GraphDatabase, Driver, Session
-from .config import config
+
+try:
+    from .config import config
+except ImportError:
+    # 當以腳本方式執行時，補上 src 到 sys.path 以支援絕對匯入
+    sys.path.append(str(Path(__file__).resolve().parent.parent))
+    from utils.config import config  # type: ignore # noqa: E402
 
 
 class Neo4jClient:

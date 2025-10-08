@@ -1,89 +1,274 @@
-"""GraphRAG Demo：展示知識圖譜檢索vs向量檢索對比"""
+"""GraphRAG Demo：展示實際圖檢索與向量檢索評估"""
+import json
 import sys
+import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+import numpy as np
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
 
 sys.path.append(str(Path(__file__).parent.parent))
 
 from src.utils.neo4j_client import neo4j_client, init_neo4j
 
 
-def demo_graph_queries():
-    """示範圖查詢（Cypher）"""
+ROOT = Path(__file__).resolve().parent.parent
+RAW_DATA_DIR = ROOT / "data" / "raw"
+
+
+@dataclass
+class Scenario:
+    """描述單一評估情境"""
+
+    key: str
+    title: str
+    query_text: str
+    graph_query: str
+    graph_params: Dict[str, Any]
+    filters: Dict[str, Any]
+    persona_field: Optional[str]
+    persona_name: Optional[str]
+
+
+def load_corpus_entries() -> List[Dict[str, Any]]:
+    """載入向量檢索語料"""
+    entries: List[Dict[str, Any]] = []
+
+    conv_path = RAW_DATA_DIR / "conversations.json"
+    if conv_path.exists():
+        with conv_path.open("r", encoding="utf-8") as f:
+            conversations = json.load(f)
+        for conv in conversations:
+            for turn in conv.get("turns", []):
+                event_id = f"{conv['doc_id']}_turn{turn['turn']}"
+                entries.append(
+                    {
+                        "event_id": event_id,
+                        "text": turn["text"],
+                        "advisor": conv.get("advisor"),
+                        "client": conv.get("client"),
+                        "role": turn.get("role"),
+                        "type": turn.get("type"),
+                        "product": turn.get("product") or conv.get("product"),
+                        "source": conv.get("source", "conversation"),
+                        "doc_id": conv["doc_id"],
+                    }
+                )
+
+    news_path = RAW_DATA_DIR / "news.json"
+    if news_path.exists():
+        with news_path.open("r", encoding="utf-8") as f:
+            articles = json.load(f)
+        for article in articles:
+            advisor = article.get("mentions", [None, None])[0]
+            client = article.get("mentions", [None, None])[1]
+            event_id = f"{article['doc_id']}_main"
+            entries.append(
+                {
+                    "event_id": event_id,
+                    "text": article.get("content", ""),
+                    "advisor": advisor,
+                    "client": client,
+                    "role": None,
+                    "type": "新聞",
+                    "product": None,
+                    "source": "news",
+                    "doc_id": article["doc_id"],
+                }
+            )
+
+    return entries
+
+
+def generate_scenarios(entries: Iterable[Dict[str, Any]]) -> List[Scenario]:
+    """根據語料動態建立評估情境"""
+    scenarios: List[Scenario] = []
+    advisors: List[str] = []
+
+    for entry in entries:
+        if entry["source"] != "conversation":
+            continue
+        if entry.get("type") != "推薦":
+            continue
+        advisor = entry.get("advisor")
+        if not advisor or advisor in advisors:
+            continue
+        advisors.append(advisor)
+        scenarios.append(
+            Scenario(
+                key=f"{advisor}_recommendation",
+                title=f"{advisor}理專最近推薦了什麼產品？",
+                query_text=f"{advisor}理專最近推薦了什麼產品？",
+                graph_query="""
+                    MATCH (p:Person {name: $advisor_name, role: '理專'})-[:MENTIONS]->(e:Event {type: '推薦'})
+                    RETURN e.event_id AS event_id,
+                           e.product AS product,
+                           e.description AS description,
+                           p.name AS advisor
+                    ORDER BY e.event_id
+                    LIMIT 5
+                """,
+                graph_params={"advisor_name": advisor},
+                filters={
+                    "source": "conversation",
+                    "advisor": advisor,
+                    "type": "推薦",
+                },
+                persona_field="advisor",
+                persona_name=advisor,
+            )
+        )
+        if len(scenarios) >= 2:
+            break
+
+    clients: List[str] = []
+    for entry in entries:
+        if entry["source"] != "conversation":
+            continue
+        if entry.get("type") != "抱怨":
+            continue
+        client = entry.get("client")
+        if not client or client in clients:
+            continue
+        clients.append(client)
+        scenarios.append(
+            Scenario(
+                key=f"{client}_complaint",
+                title=f"{client}近期有哪些抱怨？",
+                query_text=f"{client}最近抱怨了什麼？",
+                graph_query="""
+                    MATCH (c:Person {name: $client_name, role: '客戶'})-[:MENTIONS]->(e:Event {type: '抱怨'})
+                    RETURN e.event_id AS event_id,
+                           e.description AS description,
+                           c.name AS client
+                    ORDER BY e.event_id
+                    LIMIT 5
+                """,
+                graph_params={"client_name": client},
+                filters={
+                    "source": "conversation",
+                    "client": client,
+                    "type": "抱怨",
+                },
+                persona_field="client",
+                persona_name=client,
+            )
+        )
+        break
+
+    return scenarios
+
+
+class VectorRetriever:
+    """簡易 TF-IDF 向量檢索器"""
+
+    def __init__(self, entries: List[Dict[str, Any]]):
+        self.entries = entries
+        self.texts = [entry["text"] for entry in entries]
+        self.vectorizer = TfidfVectorizer()
+        self.matrix = self.vectorizer.fit_transform(self.texts) if self.texts else None
+
+    def search(self, query: str, top_k: int = 5) -> Tuple[List[Dict[str, Any]], float]:
+        if not self.texts or self.matrix is None:
+            return [], 0.0
+        start = time.perf_counter()
+        query_vec = self.vectorizer.transform([query])
+        scores = cosine_similarity(query_vec, self.matrix)[0]
+        top_indices = np.argsort(scores)[::-1][:top_k]
+        latency_ms = (time.perf_counter() - start) * 1000
+        return (
+            [
+                {
+                    "event_id": self.entries[idx]["event_id"],
+                    "score": float(scores[idx]),
+                }
+                for idx in top_indices
+            ],
+            latency_ms,
+        )
+
+
+def select_ground_truth(entries: Iterable[Dict[str, Any]], filters: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """依情境條件篩選 ground truth"""
+    selected: List[Dict[str, Any]] = []
+    for entry in entries:
+        matched = True
+        for key, value in filters.items():
+            if key == "product_contains":
+                product = entry.get("product") or ""
+                if value not in product:
+                    matched = False
+                    break
+            elif entry.get(key) != value:
+                matched = False
+                break
+        if matched:
+            selected.append(entry)
+    return selected
+
+
+def compute_metrics(
+    event_ids: List[str],
+    ground_truth_ids: List[str],
+    entry_lookup: Dict[str, Dict[str, Any]],
+    persona_field: Optional[str],
+    persona_name: Optional[str],
+    k: int = 5,
+) -> Dict[str, Any]:
+    """計算 Relevance@K、PersonaConsistency 與 ConflictRate"""
+    k = max(1, k)
+    ground_set = set(ground_truth_ids)
+    hits = sum(1 for event_id in event_ids if event_id in ground_set)
+    denominator = min(k, len(ground_set)) if ground_set else 0
+    relevance = hits / denominator if denominator else 0.0
+
+    if persona_field and persona_name and event_ids:
+        persona_matches = sum(
+            1
+            for event_id in event_ids
+            if entry_lookup.get(event_id, {}).get(persona_field) == persona_name
+        )
+        persona_consistency = persona_matches / len(event_ids)
+    else:
+        persona_consistency = 0.0 if event_ids else 0.0
+
+    conflict_rate = 1.0 - persona_consistency if event_ids else 0.0
+
+    return {
+        "relevance_at_k": relevance,
+        "persona_consistency": persona_consistency,
+        "conflict_rate": conflict_rate,
+    }
+
+
+def demo_graph_queries(scenarios: List[Scenario]) -> Dict[str, List[Dict[str, Any]]]:
+    """示範圖查詢並回傳結果"""
     print("=" * 60)
     print("🔍 GraphRAG 子圖檢索示範")
     print("=" * 60)
 
-    queries = [
-        {
-            "title": "Q1: 陳俊宏理專最近推薦了什麼產品？",
-            "cypher": """
-            MATCH (p:Person {name: '陳俊宏', role: '理專'})-[:MENTIONS]->(e:Event)
-            WHERE e.type = '推薦'
-            RETURN e.product AS 產品, e.description AS 描述, e.event_id
-            LIMIT 5
-            """,
-        },
-        {
-            "title": "Q2: 哪些客戶對外幣基金有興趣？",
-            "cypher": """
-            MATCH (c:Person {role: '客戶'})-[:MENTIONS]->(e:Event)
-            WHERE e.product CONTAINS '外幣' OR e.description CONTAINS '外幣'
-            RETURN DISTINCT c.name AS 客戶名稱, e.topic AS 話題
-            LIMIT 5
-            """,
-        },
-        {
-            "title": "Q3: 理專與客戶的互動網路（Top 5 最頻繁）",
-            "cypher": """
-            MATCH (a:Person {role: '理專'})-[r:INTERACTS_WITH]->(c:Person {role: '客戶'})
-            RETURN a.name AS 理專, c.name AS 客戶, r.weight AS 互動次數
-            ORDER BY r.weight DESC
-            LIMIT 5
-            """,
-        },
-        {
-            "title": "Q4: 2跳關係：王雅婷推薦的產品 → 有哪些客戶買了？",
-            "cypher": """
-            MATCH (advisor:Person {name: '王雅婷'})-[:MENTIONS]->(e1:Event {type: '推薦'})
-            -[:BEFORE*0..2]->(:Event)<-[:MENTIONS]-(client:Person {role: '客戶'})
-            RETURN DISTINCT advisor.name AS 理專,
-                   e1.product AS 推薦產品,
-                   client.name AS 潛在客戶
-            LIMIT 5
-            """,
-        },
-        {
-            "title": "Q5: 時序鏈：客戶詢問 → 推薦 → 交易 的完整流程",
-            "cypher": """
-            MATCH path = (e1:Event {type: '詢問'})-[:BEFORE]->(e2:Event {type: '推薦'})
-                        -[:BEFORE]->(e3:Event {type: '交易'})
-            RETURN e1.description AS 詢問內容,
-                   e2.description AS 推薦方案,
-                   e3.description AS 交易決策,
-                   length(path) AS 流程步驟
-            LIMIT 3
-            """,
-        },
-    ]
+    results_by_key: Dict[str, List[Dict[str, Any]]] = {}
 
-    for i, q in enumerate(queries, 1):
-        print(f"\n【查詢 {i}】{q['title']}")
+    for idx, scenario in enumerate(scenarios, 1):
+        print(f"\n【查詢 {idx}】{scenario.title}")
         print("-" * 60)
-
         try:
-            results = neo4j_client.execute_query(q["cypher"])
-
-            if results:
-                # 動態顯示結果
-                for row in results:
+            rows = neo4j_client.execute_query(scenario.graph_query, scenario.graph_params)
+            results_by_key[scenario.key] = rows
+            if rows:
+                for row in rows:
                     print(f"  {row}")
             else:
                 print("  （無結果）")
-
-        except Exception as e:
-            print(f"  ⚠️  查詢失敗: {e}")
+        except Exception as exc:
+            print(f"  ⚠️  查詢失敗: {exc}")
+            results_by_key[scenario.key] = []
 
     print("\n" + "=" * 60)
+    return results_by_key
 
 
 def demo_evidence_chain():
@@ -103,9 +288,9 @@ def demo_evidence_chain():
     LIMIT 3
     """
 
-    results = neo4j_client.execute_query(query)
+    rows = neo4j_client.execute_query(query)
 
-    for row in results:
+    for row in rows:
         print(f"\n客戶: {row['客戶']}")
         print(f"產品: {row['產品']}")
         print(f"金額: {row.get('金額', 'N/A')}")
@@ -115,50 +300,85 @@ def demo_evidence_chain():
     print("\n" + "=" * 60)
 
 
-def compare_vector_vs_graph():
-    """對比向量 RAG vs GraphRAG（概念示範）"""
-    print("\n📊 向量 RAG vs GraphRAG 對比")
+def evaluate_vector_vs_graph(
+    scenarios: List[Scenario],
+    entries: List[Dict[str, Any]],
+    entry_lookup: Dict[str, Dict[str, Any]],
+    graph_results: Dict[str, List[Dict[str, Any]]],
+):
+    """以實際計算結果對比 GraphRAG 與向量檢索"""
+    print("\n📊 向量 RAG vs GraphRAG 實測")
     print("=" * 60)
 
-    scenario = """
-    情境：客戶問「我上次跟陳理專討論的基金現在怎麼樣了？」
+    retriever = VectorRetriever(entries)
 
-    【向量 RAG】
-    ├─ TopK 語義相似文段：
-    │  1. "陳俊宏建議配置30%在外幣基金" (相似度: 0.82)
-    │  2. "基金的管理費是1.5%" (相似度: 0.75)
-    │  3. "根據您的風險屬性..." (相似度: 0.71)
-    │
-    └─ 問題：
-       ❌ 無法確認「我」是誰（缺乏人稱關聯）
-       ❌ 「上次」的時間點模糊
-       ❌ 可能混入其他客戶的對話
+    for scenario in scenarios:
+        ground_truth_entries = select_ground_truth(entries, scenario.filters)
+        ground_truth_ids = [entry["event_id"] for entry in ground_truth_entries]
+        print(f"\n🎯 情境：{scenario.title}")
+        if not ground_truth_ids:
+            print("  ⚠️ 無 ground truth，請先執行 ETL 與 KG 建構")
+            continue
 
-    【GraphRAG】
-    ├─ 子圖檢索：
-    │  1. 識別 seed nodes: [客戶:張經理] -INTERACTS_WITH-> [理專:陳俊宏]
-    │  2. r-hop 擴展: 取得相關 Event (詢問/推薦/交易)
-    │  3. 時序篩選: BEFORE/AFTER 鏈還原對話脈絡
-    │  4. 證據鏈: [張經理] → [Event:詢問基金] → [Time:2025-07-12] → [陳俊宏] → [Event:推薦外幣基金]
-    │
-    └─ 優勢：
-       ✅ 人稱一致：明確綁定客戶身分
-       ✅ 時序清晰：BEFORE/AFTER 還原對話順序
-       ✅ 背景無衝突：只取該客戶-理專對的互動
+        # GraphRAG 評估
+        graph_rows = graph_results.get(scenario.key, [])
+        graph_event_ids = [
+            row.get("event_id")
+            for row in graph_rows
+            if row.get("event_id") is not None
+        ]
+        start_graph = time.perf_counter()
+        # 重跑以取得延遲（避免第二次查詢污染輸出）
+        neo4j_client.execute_query(scenario.graph_query, scenario.graph_params)
+        graph_latency_ms = (time.perf_counter() - start_graph) * 1000
+        graph_metrics = compute_metrics(
+            graph_event_ids,
+            ground_truth_ids,
+            entry_lookup,
+            scenario.persona_field,
+            scenario.persona_name,
+        )
 
-    評估指標對比（模擬數據）：
-    ┌─────────────────────┬──────────┬────────────┐
-    │ 指標                │ 向量 RAG │ GraphRAG   │
-    ├─────────────────────┼──────────┼────────────┤
-    │ Relevance@5         │ 0.72     │ 0.89 ⬆    │
-    │ PersonaConsistency  │ 0.65     │ 0.91 ⬆    │
-    │ ConflictRate        │ 0.42     │ 0.12 ⬇42% │
-    │ Latency (ms)        │ 180      │ 320        │
-    └─────────────────────┴──────────┴────────────┘
-    """
+        print(
+            "  GraphRAG → "
+            f"Rel@5: {graph_metrics['relevance_at_k']:.2f}, "
+            f"Persona: {graph_metrics['persona_consistency']:.2f}, "
+            f"Conflict: {graph_metrics['conflict_rate']:.2f}, "
+            f"Latency: {graph_latency_ms:.1f} ms"
+        )
 
-    print(scenario)
-    print("=" * 60)
+        if graph_event_ids:
+            for event_id in graph_event_ids[:3]:
+                entry = entry_lookup.get(event_id)
+                if entry:
+                    print(f"    • {event_id}: {entry['text']}")
+
+        # 向量檢索評估
+        vector_results, vector_latency_ms = retriever.search(scenario.query_text, top_k=5)
+        vector_event_ids = [item["event_id"] for item in vector_results]
+        vector_metrics = compute_metrics(
+            vector_event_ids,
+            ground_truth_ids,
+            entry_lookup,
+            scenario.persona_field,
+            scenario.persona_name,
+        )
+
+        print(
+            "  Vector RAG → "
+            f"Rel@5: {vector_metrics['relevance_at_k']:.2f}, "
+            f"Persona: {vector_metrics['persona_consistency']:.2f}, "
+            f"Conflict: {vector_metrics['conflict_rate']:.2f}, "
+            f"Latency: {vector_latency_ms:.1f} ms"
+        )
+
+        if vector_event_ids:
+            for event_id in vector_event_ids[:3]:
+                entry = entry_lookup.get(event_id)
+                if entry:
+                    print(f"    • {event_id}: {entry['text']}")
+
+    print("\n" + "=" * 60)
 
 
 def main():
@@ -167,29 +387,32 @@ def main():
     print("GraphRAG 銀行理專 AI - 互動式 Demo")
     print("🎯 " * 20 + "\n")
 
-    # 初始化 Neo4j 連線
     if not init_neo4j():
         print("\n❌ 無法連線 Neo4j")
         print("請先執行: make start")
         return
 
-    # 示範查詢
-    demo_graph_queries()
+    entries = load_corpus_entries()
+    if not entries:
+        print("❌ 找不到語料，請先生成 data/raw/conversations.json 與 news.json")
+        return
 
-    # 證據鏈
+    entry_lookup = {entry["event_id"]: entry for entry in entries}
+    scenarios = generate_scenarios(entries)
+    if not scenarios:
+        print("❌ 無法建立情境，請確認資料中是否有推薦或抱怨事件")
+        return
+
+    graph_results = demo_graph_queries(scenarios)
     demo_evidence_chain()
+    evaluate_vector_vs_graph(scenarios, entries, entry_lookup, graph_results)
 
-    # 對比說明
-    compare_vector_vs_graph()
-
-    # 清理
     neo4j_client.close()
 
     print("\n💡 下一步建議：")
     print("  1. 前往 http://localhost:7474 查看圖視覺化")
-    print("  2. 修改 src/demo.py 自訂查詢")
-    print("  3. 實作向量索引（待擴充）")
-    print("  4. 建立評估框架（待擴充）\n")
+    print("  2. 調整 src/demo.py 的情境篩選條件")
+    print("  3. 將 TF-IDF 檢索替換為向量索引或 LLM 推論\n")
 
 
 if __name__ == "__main__":

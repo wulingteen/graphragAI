@@ -30,6 +30,7 @@ rouge-score>=0.1.2
 tqdm>=4.66.0
 pydantic>=2.0.0
 pyyaml>=6.0.0
+requests>=2.31.0
 
 # Development
 pytest>=7.4.0

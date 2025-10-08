@@ -16,10 +16,10 @@
 - ✅ Demo 腳本（5 種查詢示範 + 證據鏈）
 - ✅ 完整文件（6 份 Markdown，~1300 行）
 
-### 📊 資料統計
+### 📊 資料統計（預設合成資料）
 ```
 ✓ conversations.json  107 KB  (100 筆對話)
-✓ news.json            13 KB  (30 筆新聞)
+✓ news.json            13 KB  (30 筆新聞，可用 NewsAPI 取代)
 ✓ extraction_results  537 KB  (130 份文件處理結果)
 ```
 
@@ -60,6 +60,13 @@ uv run python src/kg/builder.py --reset
   事件: 382
 ✅ 知識圖譜建構完成！
 ```
+
+> 想使用真實財經新聞？請先設定 `.env` 中的 `NEWSAPI_KEY`，再執行：
+> ```bash
+> uv run python scripts/fetch_financial_news.py --page-size 30
+> uv run python src/etl/extractor.py
+> ```
+> 完成後重新建構知識圖譜即可。
 
 ### 步驟 3：執行 Demo
 ```bash

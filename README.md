@@ -1,7 +1,7 @@
 # 讓記憶成群結隊：GraphRAG 銀行理專 AI 系統
 
-**版本**: 1.1
-**技術棧**: LlamaIndex + Neo4j + Python 3.11
+**版本**: 1.2 ✨ 支援真實財經新聞 + LLM 標籤
+**技術棧**: OpenAI GPT-4o + Neo4j + Python 3.11 + LlamaIndex (規劃中)
 
 ## 專案目標
 
@@ -24,7 +24,7 @@ source .venv/bin/activate
 # 2. 安裝套件
 make install
 
-# 3. 編輯 .env（填入 OPENAI_API_KEY）
+# 3. 編輯 .env（填入 OPENAI_API_KEY、NEWSAPI_KEY）
 vim .env
 
 # 4. 啟動 Neo4j
@@ -42,7 +42,7 @@ make eval
 ```
 記憶成群結隊/
 ├── data/
-│   ├── raw/              # 原始資料
+│   ├── raw/              # 原始資料（對話 + 新聞，可用真實來源覆寫）
 │   ├── processed/        # ETL 後資料
 │   ├── graphs/           # KG 快照（版本化）
 │   └── indexes/          # 向量索引
@@ -63,9 +63,11 @@ make eval
 
 ## 資料模型
 
-### 節點類型
-- **Person**: `{name, role[客戶/理專], persona_tags}`
-- **Event**: `{type[詢問/推薦/交易/揭露], topic, amount?, product?}`
+### 節點類型（支援多標籤 ✨）
+- **Person**: `{name, role[客戶/理專], persona_tags?, custom_labels[]}`
+  - LLM 標籤範例：`資深理專`, `高資產客戶`, `風險評估專家`
+- **Event**: `{type[詢問/推薦/交易/揭露], topic, amount?, product?, custom_labels[]}`
+  - LLM 標籤範例：`客戶不滿`, `資產配置建議`, `投資決策`
 - **Time**: `{ts, granularity}`
 - **Location**: `{branch?, region?}`
 - **Emotion**: `{polarity, intensity}`
@@ -74,6 +76,22 @@ make eval
 ### 邊類型（含權重）
 - `INTERACTS_WITH`, `MENTIONS`, `OCCURS_AT`, `ABOUT`, `FEELS`, `BEFORE`, `AFTER`
 - **權重計算**: `final_edge = α*type + β*semantic + γ*topo`
+
+### 資料來源選項
+- **合成資料**：`data/generate_synthetic_data.py`（預設 100 對話 + 30 新聞）
+- **真實新聞**：`scripts/fetch_financial_news.py` 透過 NewsAPI 拉取即時財經新聞，覆寫 `data/raw/news.json`
+
+```bash
+# 下載 30 則財經新聞並覆寫 data/raw/news.json
+uv run python scripts/fetch_financial_news.py --page-size 30
+```
+
+⚠️ 請確認 `.env` 或命令列提供 `NEWSAPI_KEY`，並遵守各新聞來源的使用條款。
+
+### LLM 動態標籤 ✨
+- 使用 OpenAI GPT-4o-mini 自動生成語義豐富標籤
+- 成本極低：處理 130 個文件僅需 ~$0.025 USD
+- 支援標籤查詢：`MATCH (p:資深理專) RETURN p`
 
 ## 子圖檢索流程
 
@@ -110,7 +128,20 @@ python src/kg/incremental_update.py --version v2
 make test      # 執行測試
 make clean     # 清理資料與容器
 make stop      # 停止 Neo4j
+
+# LLM 標籤相關 ✨
+uv run python scripts/etl_with_llm_sample.py  # LLM ETL（測試版）
+uv run python scripts/verify_labels.py         # 驗證標籤
+uv run python scripts/nl_neo4j_chat.py         # 理專自然語言查詢 Neo4j
+uv run python scripts/fetch_financial_news.py  # 下載真實財經新聞
 ```
+
+## 完整文檔
+
+- 📚 [快速開始 (QUICKSTART.md)](QUICKSTART.md)
+- 🏷️ [LLM 標籤提取指南 (docs/LLM_LABEL_EXTRACTION.md)](docs/LLM_LABEL_EXTRACTION.md)
+- 🔍 [Cypher 查詢範例 (CHEATSHEET.md)](CHEATSHEET.md)
+- 🏗️ [專案架構 (CLAUDE.md)](CLAUDE.md)
 
 ## 授權
 

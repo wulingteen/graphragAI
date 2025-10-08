@@ -19,49 +19,58 @@ class KGBuilder:
         # 去重追蹤
         self.seen_nodes: Dict[str, Set[str]] = defaultdict(set)
         self.stats = {"nodes": 0, "relationships": 0, "skipped": 0}
+        self.node_custom_labels: Dict[str, Set[str]] = defaultdict(set)
 
     def _get_node_id(self, node) -> str:
         """取得節點唯一 ID"""
-        label = get_node_label(node)
+        labels = get_node_label(node)
+        base_label = labels[0] if isinstance(labels, list) else labels
+
         if hasattr(node, "name"):
-            return f"{label}:{node.name}"
+            return f"{base_label}:{node.name}"
         elif hasattr(node, "event_id"):
-            return f"{label}:{node.event_id}"
+            return f"{base_label}:{node.event_id}"
         elif hasattr(node, "doc_id"):
-            return f"{label}:{node.doc_id}"
+            return f"{base_label}:{node.doc_id}"
         elif hasattr(node, "ts"):
-            return f"{label}:{node.ts}"
+            return f"{base_label}:{node.ts}"
         else:
             # Emotion, Location 等
             props = to_cypher_properties(node)
             key_val = str(list(props.values())[0])
-            return f"{label}:{key_val}"
+            return f"{base_label}:{key_val}"
 
-    def create_node(self, node, label: str = None):
-        """建立節點（含去重）"""
-        if label is None:
-            label = get_node_label(node)
+    def create_node(self, node, labels: List[str] = None):
+        """建立節點（支援多標籤，含去重）"""
+        if labels is None:
+            labels = get_node_label(node)  # 現在返回 List[str]
 
+        # 確保 labels 是列表
+        if isinstance(labels, str):
+            labels = [labels]
+
+        base_label = labels[0]  # 主標籤用於去重
         node_id = self._get_node_id(node)
 
-        # 去重檢查
-        if node_id in self.seen_nodes[label]:
-            self.stats["skipped"] += 1
-            return
+        extra_labels = [label for label in labels[1:] if label]
+        is_new_node = node_id not in self.seen_nodes[base_label]
 
         props = to_cypher_properties(node)
 
+        # 移除 custom_labels（已經在 labels 參數中）
+        props.pop("custom_labels", None)
+
         # 根據不同節點類型選擇主鍵
-        if label == "Person":
+        if base_label == "Person":
             merge_key = "name"
             merge_value = props["name"]
-        elif label == "Event":
+        elif base_label == "Event":
             merge_key = "event_id"
             merge_value = props["event_id"]
-        elif label == "Doc":
+        elif base_label == "Doc":
             merge_key = "doc_id"
             merge_value = props["doc_id"]
-        elif label == "Time":
+        elif base_label == "Time":
             merge_key = "ts"
             merge_value = props["ts"]
         else:
@@ -69,9 +78,9 @@ class KGBuilder:
             merge_key = list(props.keys())[0]
             merge_value = props[merge_key]
 
-        # MERGE 確保唯一性
+        # MERGE 只針對基礎標籤，避免唯一性衝突
         query = f"""
-        MERGE (n:{label} {{{merge_key}: $merge_value}})
+        MERGE (n:{base_label} {{{merge_key}: $merge_value}})
         SET n += $props
         RETURN n
         """
@@ -81,10 +90,26 @@ class KGBuilder:
                 "merge_value": merge_value,
                 "props": props
             })
-            self.seen_nodes[label].add(node_id)
-            self.stats["nodes"] += 1
+            self.seen_nodes[base_label].add(node_id)
+            if is_new_node:
+                self.stats["nodes"] += 1
         except Exception as e:
-            print(f"⚠️  建立節點失敗 {label}: {e}")
+            print(f"⚠️  建立節點失敗 {base_label}: {e}")
+            return
+
+        # 追加自訂標籤（若為首次或新標籤）
+        new_labels = [label for label in extra_labels if label not in self.node_custom_labels[node_id]]
+        if new_labels:
+            set_clauses = " ".join([f"SET n:`{label}`" for label in new_labels])
+            label_query = f"""
+            MATCH (n:{base_label} {{{merge_key}: $merge_value}})
+            {set_clauses}
+            """
+            try:
+                self.client.execute_write(label_query, {"merge_value": merge_value})
+                self.node_custom_labels[node_id].update(new_labels)
+            except Exception as e:
+                print(f"⚠️  更新自訂標籤失敗 {node_id}: {e}")
 
     def create_relationship(self, rel):
         """建立關係"""
@@ -117,23 +142,23 @@ class KGBuilder:
 
     def build_from_extraction(self, result: ExtractionResult):
         """從抽取結果建構 KG"""
-        # 建立節點
-        self.create_node(result.doc, "Doc")
+        # 建立節點（使用 get_node_label 獲取完整標籤列表）
+        self.create_node(result.doc)
 
         for person in result.persons:
-            self.create_node(person, "Person")
+            self.create_node(person)
 
         for event in result.events:
-            self.create_node(event, "Event")
+            self.create_node(event)
 
         for time in result.times:
-            self.create_node(time, "Time")
+            self.create_node(time)
 
         for location in result.locations:
-            self.create_node(location, "Location")
+            self.create_node(location)
 
         for emotion in result.emotions:
-            self.create_node(emotion, "Emotion")
+            self.create_node(emotion)
 
         # 建立關係
         for rel in result.relationships:
@@ -146,7 +171,7 @@ class KGBuilder:
         # Degree Centrality（度中心性）
         query = """
         MATCH (n)
-        WITH n, size((n)--()) AS degree
+        WITH n, COUNT { (n)--() } AS degree
         SET n.degree_centrality = degree
         RETURN count(n) AS updated
         """
@@ -187,7 +212,7 @@ class KGBuilder:
         }
 
 
-def build_knowledge_graph(extraction_file: Path, reset: bool = False):
+def build_knowledge_graph(extraction_file: Path, reset: bool = False, force: bool = False):
     """建構完整知識圖譜"""
     print("🏗️  開始建構知識圖譜...")
 
@@ -200,9 +225,12 @@ def build_knowledge_graph(extraction_file: Path, reset: bool = False):
 
     # 重置資料庫（選填）
     if reset:
-        confirm = input("⚠️  確定要清空資料庫？ (yes/no): ")
-        if confirm.lower() == "yes":
+        if force:
             neo4j_client.clear_database()
+        else:
+            confirm = input("⚠️  確定要清空資料庫？ (yes/no): ")
+            if confirm.lower() == "yes":
+                neo4j_client.clear_database()
 
     builder = KGBuilder()
 
@@ -261,6 +289,11 @@ if __name__ == "__main__":
         action="store_true",
         help="清空資料庫後重建"
     )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="強制執行，跳過確認提示"
+    )
 
     args = parser.parse_args()
-    build_knowledge_graph(args.input, args.reset)
+    build_knowledge_graph(args.input, args.reset, args.force)

@@ -24,8 +24,8 @@
 ├── 📊 資料（data/）
 │   ├── generate_synthetic_data.py     # 合成資料生成器
 │   ├── raw/                           # 原始資料
-│   │   ├── conversations.json         # 100 筆對話
-│   │   └── news.json                  # 30 筆新聞
+│   │   ├── conversations.json         # 100 筆對話（合成）
+│   │   └── news.json                  # 30 筆新聞（可改用真實來源）
 │   ├── processed/                     # ETL 輸出
 │   │   └── extraction_results.json    # 抽取結果（260 人+382 事件+1592 關係）
 │   ├── graphs/                        # KG 快照（版本化）
@@ -95,6 +95,8 @@
 |------|------|------|
 | `verify_setup.sh` | 自動驗證環境是否正確設置 | `./verify_setup.sh` |
 | `setup_quick.sh` | 快速安裝核心依賴（選用） | `./setup_quick.sh` |
+| `scripts/fetch_financial_news.py` | 透過 NewsAPI 抓取真實財經新聞，覆寫 `data/raw/news.json` | `uv run python scripts/fetch_financial_news.py --page-size 30` |
+| `scripts/nl_neo4j_chat.py` | 理專自然語言提問 → Cypher → Neo4j → LLM 回覆 | `uv run python scripts/nl_neo4j_chat.py` |
 
 ---
 

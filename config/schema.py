@@ -36,6 +36,7 @@ class Person(BaseModel):
     role: PersonRole
     persona_tags: List[str] = Field(default_factory=list, description="性格標籤：保守型/積極型/謹慎型")
     contact: Optional[str] = None
+    custom_labels: List[str] = Field(default_factory=list, description="LLM 自定義標籤")
 
 
 class Event(BaseModel):
@@ -46,6 +47,7 @@ class Event(BaseModel):
     amount: Optional[float] = None
     product: Optional[str] = None
     description: str = ""
+    custom_labels: List[str] = Field(default_factory=list, description="LLM 自定義標籤")
 
 
 class Time(BaseModel):
@@ -132,8 +134,8 @@ class ExtractionResult(BaseModel):
 
 # ========== Schema 輔助函數 ==========
 
-def get_node_label(node: BaseModel) -> str:
-    """取得節點標籤"""
+def get_node_label(node: BaseModel) -> List[str]:
+    """取得節點標籤（支援多標籤）"""
     type_map = {
         Person: "Person",
         Event: "Event",
@@ -142,7 +144,14 @@ def get_node_label(node: BaseModel) -> str:
         Emotion: "Emotion",
         Doc: "Doc",
     }
-    return type_map.get(type(node), "Unknown")
+    base_label = type_map.get(type(node), "Unknown")
+
+    # 加入自定義標籤
+    labels = [base_label]
+    if hasattr(node, 'custom_labels') and node.custom_labels:
+        labels.extend(node.custom_labels)
+
+    return labels
 
 
 def to_cypher_properties(model: BaseModel) -> dict:

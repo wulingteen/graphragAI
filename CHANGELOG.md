@@ -1,0 +1,138 @@
+# 更新日誌
+
+## v1.2 - 真實財經新聞 & NL 查詢 (2025-10-09) ✨
+
+### 新功能
+- 新增 `scripts/fetch_financial_news.py`：透過 NewsAPI 抓取最新財金新聞，覆寫 `data/raw/news.json`（需 `NEWSAPI_KEY`）
+- 新增 `scripts/nl_neo4j_chat.py`：支援理專用自然語言提問，LLM 產生 Cypher 後查詢 Neo4j 並回覆
+- 調整 `scripts/nl_neo4j_chat.py` 的 Schema 指引與 prompt，使 LLM 嚴格依照現有圖譜屬性
+
+### 依賴更新
+- `requirements.txt` 新增 `requests` 作為新聞抓取依賴
+
+### 文件更新
+- `README.md`、`QUICKSTART.md`、`CHEATSHEET.md`：補充真實新聞流程與相關指令
+- `IMPLEMENTATION_REPORT.md`、`PROJECT_SUMMARY.md`、`FILE_INDEX.md`、`🎉_READY_TO_USE.md`：更新資料統計、目錄結構與進階操作說明
+- `CHANGELOG.md`：新增本版本記錄
+
+### 注意事項
+- 使用真實新聞請遵守 NewsAPI 與原始媒體的授權條款
+- 重新抓取新聞後需重跑 ETL（`src/etl/extractor.py` 或 LLM 版本）與 `src/kg/builder.py`
+
+## v1.1 - LLM 動態標籤提取 (2025-10-08) ✨
+
+### 新功能
+
+#### 🏷️ LLM 自動標籤生成
+- **LLMExtractor**: 使用 OpenAI GPT-4o-mini 自動提取實體與語義標籤
+- **多標籤知識圖譜**: 支援 Neo4j 多標籤節點（`Person:客戶:高資產客戶`）
+- **成本極低**: 處理 130 個文件僅需 ~$0.025 USD
+
+#### 📁 新增檔案
+- `src/etl/llm_extractor.py` - LLM 提取器
+- `scripts/etl_with_llm.py` - 批次處理腳本（完整版）
+- `scripts/etl_with_llm_sample.py` - 批次處理腳本（測試版，前 5 個）
+- `scripts/verify_labels.py` - 標籤驗證工具
+- `docs/LLM_LABEL_EXTRACTION.md` - 完整使用指南
+
+#### 🔧 核心改進
+- **Schema 更新** (`config/schema.py`):
+  - `Person` 和 `Event` 新增 `custom_labels: List[str]` 欄位
+  - `get_node_label()` 改為返回 `List[str]`，支援多標籤
+
+- **KG Builder 增強** (`src/kg/builder.py`):
+  - `create_node()` 支援多標籤（使用 `:` 連接）
+  - 新增 `--force` 參數跳過確認提示
+  - 修復 Cypher 語法（`size()` → `COUNT {}`）
+
+#### 📊 測試結果（5 個文件樣本）
+- **41 個自定義標籤**：
+  - Person: 資深理專(2), 風險評估專家(2), 高資產客戶(1), 中年投資者(1)...
+  - Event: 客戶不滿(2), 資產配置建議(2), 投資決策(1), 風險揭露(1)...
+
+- **Neo4j 查詢範例**:
+  ```cypher
+  MATCH (p:資深理專) RETURN p  // 返回 2 位理專
+  MATCH (e:客戶不滿) RETURN e  // 返回 2 個事件
+  ```
+
+### 文檔更新
+- ✅ `README.md` - 新增 LLM 標籤說明與文檔連結
+- ✅ `QUICKSTART.md` - 新增 LLM ETL 流程與驗證步驟
+- ✅ `CHEATSHEET.md` - 新增 LLM 標籤查詢範例
+- ✅ `CLAUDE.md` - 更新架構說明
+- ✅ 新增 `CHANGELOG.md` - 版本記錄
+
+### Breaking Changes
+⚠️ **無重大變更**，向下相容 v1.0
+- 規則式 ETL 仍可正常使用
+- 現有查詢不受影響
+- LLM 功能為選用（需設定 `OPENAI_API_KEY`）
+
+### 下一步計劃 (v1.2)
+- [ ] 標籤詞典與本體論（Ontology）
+- [ ] 標籤後處理（同義詞合併）
+- [ ] Few-shot 學習（提供標籤範例）
+- [ ] 本地 LLM 支援（Llama-3, Qwen）
+
+---
+
+## v1.0 - 基礎架構與知識圖譜 (2025-10-08)
+
+### 核心功能
+- ✅ Neo4j 配置與 Docker Compose
+- ✅ 資料模型 Schema（6 節點類型 + 7 關係類型）
+- ✅ 合成資料生成（130 份對話 + 30 則新聞）
+- ✅ ETL Pipeline（規則式抽取）
+  - 260 人員節點
+  - 382 事件節點
+  - 1592 關係
+- ✅ KG 建構器（含去重、中心性計算）
+- ✅ 完整文檔（7 份 Markdown）
+
+### 技術棧
+- Python 3.11+ (uv 套件管理)
+- Neo4j 5.15 Community
+- Pydantic 資料驗證
+- Docker Compose
+
+### 已實現
+- 實體抽取（Person, Event, Time, Location, Emotion, Doc）
+- 關係抽取（INTERACTS_WITH, MENTIONS, OCCURS_AT, ABOUT, FEELS, BEFORE, AFTER）
+- 圖特徵計算（度中心性、連通分量）
+- 證據鏈追蹤
+
+### 待實作
+- ⏳ 向量索引（LlamaIndex）
+- ⏳ 子圖檢索引擎
+- ⏳ 向量 RAG baseline
+- ⏳ 評估框架
+
+---
+
+## 如何更新
+
+### 從 v1.0 升級到 v1.1
+
+1. **安裝新依賴**:
+   ```bash
+   uv pip install openai
+   ```
+
+2. **設定 API Key** (可選):
+   ```bash
+   echo "OPENAI_API_KEY=sk-your-key" >> .env
+   ```
+
+3. **使用 LLM 提取** (可選):
+   ```bash
+   uv run python scripts/etl_with_llm_sample.py
+   uv run python src/kg/builder.py --input data/processed/extraction_results_llm.json --reset --force
+   ```
+
+4. **驗證標籤**:
+   ```bash
+   uv run python scripts/verify_labels.py
+   ```
+
+**無需重新安裝或遷移**，所有現有功能保持不變！

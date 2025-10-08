@@ -44,12 +44,13 @@ class Event(BaseModel):
     product: Optional[str]
 ```
 
-### 3. 合成資料生成 (T4)
-- ✅ 生成 **100 筆對話** + **30 筆新聞**（共 130 文件）
+### 3. 資料準備 (T4)
+- ✅ 生成 **100 筆對話** + **30 筆新聞**（合成，供離線測試）
 - ✅ 台灣理專語境（中文姓名、金融產品、真實對話情境）
 - ✅ 涵蓋 6 種事件類型：詢問/推薦/交易/揭露/抱怨/讚揚
+- ✨ 新增 `scripts/fetch_financial_news.py`，可透過 NewsAPI 取得最新財經新聞覆寫 `data/raw/news.json`（需 `NEWSAPI_KEY`）
 
-**統計**：
+**預設統計（合成資料）**：
 ```
 conversations.json: 100 筆
 news.json: 30 筆
@@ -134,8 +135,8 @@ Neo4j 圖資料庫
 記憶成群結隊/
 ├── data/
 │   ├── raw/                      # 原始資料
-│   │   ├── conversations.json    # 100 筆對話
-│   │   └── news.json             # 30 筆新聞
+│   │   ├── conversations.json    # 100 筆對話（合成）
+│   │   └── news.json             # 30 筆新聞（可由 NewsAPI 實際抓取覆寫）
 │   ├── processed/                # ETL 輸出
 │   │   └── extraction_results.json
 │   ├── graphs/                   # KG 快照（版本化）
@@ -149,6 +150,12 @@ Neo4j 圖資料庫
 │   │   ├── config.py             # 配置管理
 │   │   └── neo4j_client.py       # Neo4j 客戶端
 │   └── demo.py                   # Demo 腳本
+├── scripts/                      # CLI 工具
+│   ├── fetch_financial_news.py   # 下載真實財經新聞（NewsAPI）
+│   ├── etl_with_llm.py           # LLM ETL 全量
+│   ├── etl_with_llm_sample.py    # LLM ETL 範例
+│   ├── verify_labels.py          # 自訂標籤驗證
+│   └── nl_neo4j_chat.py          # 理專自然語言查詢 Neo4j
 ├── config/
 │   └── schema.py                 # 資料模型定義
 ├── docker-compose.yml            # Neo4j 容器
@@ -354,4 +361,3 @@ python src/kg/incremental_update.py --new-data data/raw/conversations_new.json -
 
 **專案狀態**：✅ 原型完成，可演示
 **下一里程碑**：向量索引整合 + 10 題測試集評估
-

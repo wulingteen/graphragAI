@@ -14,7 +14,7 @@
 # 複製環境變數範本
 cp .env.sample .env
 
-# 編輯 .env（選填，OpenAI API key 用於進階功能）
+# 編輯 .env（填入 OPENAI_API_KEY、NEWSAPI_KEY 等）
 vim .env
 ```
 
@@ -24,8 +24,8 @@ vim .env
 # 使用 uv 建立虛擬環境
 uv venv
 
-# 安裝核心依賴
-uv pip install pydantic python-dotenv neo4j
+# 安裝專案依賴（含 requests、openai 等選用套件）
+uv pip install -r requirements.txt
 ```
 
 ### 3. 生成合成資料
@@ -36,16 +36,33 @@ uv run python data/generate_synthetic_data.py
 
 輸出：
 - `data/raw/conversations.json` (100 筆對話)
-- `data/raw/news.json` (30 筆新聞)
+- `data/raw/news.json` (30 筆新聞，預設為模擬資料)
+
+> 想改用真實財經新聞？請先在 `.env` 設定 `NEWSAPI_KEY`（或直接傳入 `--api-key`），再執行：
+> ```bash
+> uv run python scripts/fetch_financial_news.py --page-size 30
+> ```
+> 這會透過 NewsAPI 取得最新財經新聞並覆寫 `data/raw/news.json`。
 
 ### 4. ETL 抽取
 
+**方式一：規則式提取（快速）**
 ```bash
 uv run python src/etl/extractor.py
 ```
 
+**方式二：LLM 提取（語義豐富，需設定 OPENAI_API_KEY）** ✨ 新功能
+```bash
+# 測試版（前 5 個文件）
+uv run python scripts/etl_with_llm_sample.py
+
+# 完整版（全部文件，成本約 $0.025）
+uv run python scripts/etl_with_llm.py
+```
+
 輸出：
-- `data/processed/extraction_results.json`（包含節點與關係）
+- `data/processed/extraction_results.json`（規則式）
+- `data/processed/extraction_results_llm.json`（LLM 式，含自定義標籤）
 
 ### 5. 啟動 Neo4j
 
@@ -62,8 +79,11 @@ docker-compose up -d
 ### 6. 建構知識圖譜
 
 ```bash
-# 首次建構
-uv run python src/kg/builder.py --reset
+# 首次建構（使用規則式抽取結果）
+uv run python src/kg/builder.py --reset --force
+
+# 使用 LLM 抽取結果（含自定義標籤）✨
+uv run python src/kg/builder.py --input data/processed/extraction_results_llm.json --reset --force
 
 # 增量更新
 uv run python src/kg/builder.py
@@ -80,10 +100,11 @@ uv run python src/utils/neo4j_client.py
 當前已完成：
 - ✅ 專案骨架
 - ✅ Neo4j 配置
-- ✅ 資料模型 Schema
-- ✅ 合成資料生成（130 筆文件）
-- ✅ ETL Pipeline（260 人員、382 事件、1592 關係）
-- ✅ KG 建構器（含去重、中心性計算）
+- ✅ 資料模型 Schema（支援動態標籤）
+- ✅ 資料準備：合成對話 + 實際新聞（NewsAPI 抓取腳本）
+- ✅ ETL Pipeline（規則式 + LLM 式）
+- ✅ KG 建構器（含去重、中心性計算、多標籤支援）
+- ✅ LLM 動態標籤提取（41+ 語義標籤）✨
 
 待實作（原型階段可選）：
 - ⏳ 向量索引（LlamaIndex）
@@ -108,6 +129,7 @@ A: 使用 `make clean` 或 `uv run python src/kg/builder.py --reset`
 
 ## 驗證 KG
 
+### 基礎查詢
 在 Neo4j Browser (http://localhost:7474) 執行：
 
 ```cypher
@@ -125,7 +147,45 @@ RETURN a.name, c.name, r.weight
 LIMIT 5
 ```
 
+### LLM 標籤查詢 ✨ v1.1 新功能
+```cypher
+// 查看所有自定義標籤
+MATCH (n)
+UNWIND labels(n) AS label
+WHERE NOT label IN ['Person', 'Event', 'Doc', 'Time', 'Location', 'Emotion']
+RETURN DISTINCT label
+
+// 查詢資深理專
+MATCH (p:資深理專)
+RETURN p.name, p.role, labels(p)
+
+// 查詢客戶不滿事件
+MATCH (e:客戶不滿)
+RETURN e.event_id, e.topic, e.description
+
+// 混合標籤查詢
+MATCH (p:Person:高資產客戶)-[:MENTIONS]->(e:Event:投資決策)
+RETURN p, e
+```
+
+**驗證腳本**：
+```bash
+uv run python scripts/verify_labels.py
+```
+
 ## 版本記錄
 
 - v1.0: 基礎架構與 KG 建構
-- v1.1: 規劃檢索與評估模組（進行中）
+- v1.1: LLM 動態標籤提取 ✨
+  - 新增 LLMExtractor（OpenAI GPT-4o-mini）
+  - 支援多標籤知識圖譜
+  - 生成 41+ 語義標籤
+  - 成本極低（~$0.025 處理全部資料）
+- v1.2: 規劃檢索與評估模組（進行中）
+
+## 進階功能
+
+詳見完整文檔：
+- **LLM 標籤提取**：[docs/LLM_LABEL_EXTRACTION.md](docs/LLM_LABEL_EXTRACTION.md)
+- **Cypher 查詢範例**：[CHEATSHEET.md](CHEATSHEET.md)
+- **專案架構**：[CLAUDE.md](CLAUDE.md)

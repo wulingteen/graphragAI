@@ -4,21 +4,28 @@
 
 ```bash
 # 1. 安裝依賴
-uv venv && uv pip install pydantic python-dotenv neo4j
+uv venv && uv pip install -r requirements.txt
 
-# 2. 生成資料
-uv run python data/generate_synthetic_data.py
+# 2. 準備資料
+uv run python data/generate_synthetic_data.py                     # 合成對話 + 模擬新聞
+# 或
+uv run python scripts/fetch_financial_news.py --page-size 30      # 真實財經新聞（需 NEWSAPI_KEY）
 
-# 3. ETL 抽取
-uv run python src/etl/extractor.py
+# 3. ETL 抽取（選擇一種）
+uv run python src/etl/extractor.py                    # 規則式
+uv run python scripts/etl_with_llm_sample.py          # LLM 式 ✨
 
 # 4. 啟動 Neo4j
 make start
 
 # 5. 建構知識圖譜
-uv run python src/kg/builder.py --reset
+uv run python src/kg/builder.py --reset --force       # 規則式
+uv run python src/kg/builder.py --input data/processed/extraction_results_llm.json --reset --force  # LLM ✨
 
-# 6. 執行 Demo
+# 6. 驗證標籤
+uv run python scripts/verify_labels.py                # ✨ LLM 標籤檢查
+
+# 7. 執行 Demo
 make demo
 ```
 
@@ -117,12 +124,47 @@ WHERE d.doc_id = 'conv_0001'
 RETURN [node in nodes(path) | labels(node)[0] + ':' + coalesce(node.name, node.event_id, node.ts)]
 ```
 
+### LLM 標籤查詢 ✨ v1.1 新功能
+
+```cypher
+// 查看所有自定義標籤
+MATCH (n)
+UNWIND labels(n) AS label
+WHERE NOT label IN ['Person', 'Event', 'Doc', 'Time', 'Location', 'Emotion']
+RETURN DISTINCT label
+ORDER BY label
+
+// 查詢資深理專
+MATCH (p:資深理專)
+RETURN p.name, p.role, labels(p)
+
+// 查詢高資產客戶
+MATCH (p:高資產客戶)
+RETURN p.name, labels(p)
+
+// 查詢客戶不滿事件
+MATCH (e:客戶不滿)
+RETURN e.event_id, e.topic, e.description
+
+// 多標籤組合查詢
+MATCH (p:Person:風險評估專家)-[:MENTIONS]->(e:Event:資產配置建議)
+RETURN p.name, e.topic, labels(e)
+
+// 標籤統計
+MATCH (n)
+UNWIND labels(n) AS label
+WITH label, count(*) AS cnt
+WHERE NOT label IN ['Person', 'Event', 'Doc', 'Time', 'Location', 'Emotion']
+RETURN label, cnt
+ORDER BY cnt DESC
+```
+
 ### 圖演算法
 
 ```cypher
-// 計算節點度數（中心性）
+// 計算節點度數（中心性）- 新版語法
 MATCH (n)
-WITH n, size((n)--()) AS degree
+WITH n, COUNT { (n)--() } AS degree
 RETURN labels(n)[0] AS type, n.name AS name, degree
 ORDER BY degree DESC
 LIMIT 10
