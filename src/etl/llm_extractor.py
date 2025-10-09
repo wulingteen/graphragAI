@@ -15,6 +15,12 @@ from config.schema import (
     Person, PersonRole, Event, EventType, Time, Emotion, EmotionPolarity,
     Doc, Relationship, RelationType, ExtractionResult
 )
+from src.utils.label_normalizer import (
+    ALLOWED_PERSON_LABELS,
+    ALLOWED_EVENT_LABELS,
+    normalize_person_labels,
+    normalize_event_labels,
+)
 
 try:
     from openai import OpenAI
@@ -45,42 +51,40 @@ class LLMExtractor:
         self.model = model
 
     def extract_with_labels(self, text: str, context: str = "銀行理專對話") -> Dict:
-        """使用 LLM 提取實體與自定義標籤
+        """使用 LLM 提取實體與控制在有限集合的標籤"""
 
-        Args:
-            text: 要分析的文本
-            context: 上下文描述（幫助 LLM 理解領域）
+        person_label_guide = "\n".join(f"- {label}" for label in ALLOWED_PERSON_LABELS)
+        event_label_guide = "\n".join(f"- {label}" for label in ALLOWED_EVENT_LABELS)
 
-        Returns:
-            包含實體與標籤的字典
-        """
-        prompt = f"""你是專業的金融領域知識圖譜構建專家。請分析以下{context}，提取實體並為每個實體生成有意義的自定義標籤。
+        prompt = f"""你是專業的金融領域知識圖譜構建專家。請分析以下{context}，提取實體並為每個實體指派最貼切的標籤。
 
 # 任務說明
 1. 提取人員（Person）、事件（Event）
-2. 為每個實體生成 1-3 個**語義豐富**的自定義標籤
-3. 標籤應反映實體的特徵、意圖、情境等
+2. 標籤僅能從下列清單挑選，每個實體最多 2 個；若沒有完全匹配的標籤，可使用「其他客戶特徵」或「其他事件」
+3. 標籤需反映理專/客戶屬性、事件意圖、風險或服務面向
 
-# 標籤範例
-- Person: "高風險偏好客戶", "資深理專", "新手投資人", "退休規劃"
-- Event: "首次諮詢", "風險揭露事件", "客訴處理", "績效檢討"
+# Person 標籤清單
+{person_label_guide}
+
+# Event 標籤清單
+{event_label_guide}
 
 # 輸出格式（JSON）
 {{
   "persons": [
     {{
       "name": "張經理",
-      "role": "客戶",  // 客戶/理專/經理
+      "role": "客戶",
       "custom_labels": ["高資產客戶", "保守型投資人"]
     }}
   ],
   "events": [
     {{
       "event_id": "evt_xxx",
-      "type": "詢問",  // 詢問/推薦/交易/揭露/抱怨/讚揚
+      "type": "詢問",
       "topic": "基金配置",
       "description": "客戶詢問適合的基金配置",
-      "custom_labels": ["初次諮詢", "資產配置需求"]
+      "custom_labels": ["資產配置建議"]
     }}
   ]
 }}
@@ -88,7 +92,7 @@ class LLMExtractor:
 # 待分析文本
 {text}
 
-請直接返回 JSON，不要有其他說明文字。"""
+請直接返回 JSON，不要加入額外說明。"""
 
         try:
             response = self.client.chat.completions.create(
@@ -131,10 +135,11 @@ class LLMExtractor:
         persons = []
         for p_data in llm_result.get("persons", []):
             try:
+                normalized_labels = normalize_person_labels(p_data.get("custom_labels", []))
                 persons.append(Person(
                     name=p_data["name"],
                     role=PersonRole(p_data["role"]),
-                    custom_labels=p_data.get("custom_labels", [])
+                    custom_labels=normalized_labels
                 ))
             except Exception as e:
                 print(f"⚠️  Person 轉換失敗: {p_data}, 錯誤: {e}")
@@ -148,12 +153,14 @@ class LLMExtractor:
                 event_id = f"{doc.doc_id}_evt_{event_id_counter:03d}"
                 event_id_counter += 1
 
+                normalized_labels = normalize_event_labels(e_data.get("custom_labels", []))
+
                 event = Event(
                     event_id=event_id,
                     type=EventType(e_data["type"]),
                     topic=e_data.get("topic", ""),
                     description=e_data.get("description", ""),
-                    custom_labels=e_data.get("custom_labels", [])
+                    custom_labels=normalized_labels
                 )
                 events.append(event)
 
