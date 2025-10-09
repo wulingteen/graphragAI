@@ -27,6 +27,19 @@ uv run python scripts/verify_labels.py                # ✨ LLM 標籤檢查
 
 # 7. 執行 Demo
 make demo
+
+### NL 查詢（Explain / Cypher）
+```bash
+# 啟動互動模式（建議加上 --show-cypher）
+uv run python scripts/nl_neo4j_chat.py --show-cypher
+
+# 概念型：不查 DB、只解釋
+若只用向量檢索來回答長篇對話，會遇到哪些問題？
+
+# 數據型：產生 Cypher 並查 Neo4j
+陳俊宏理專最近推薦了哪些產品？
+請列出謝太太與林佳穎最近一次對話的時序鏈
+```
 ```
 
 ---

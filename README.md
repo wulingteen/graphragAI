@@ -1,6 +1,6 @@
 # 讓記憶成群結隊：GraphRAG 銀行理專 AI 系統
 
-**版本**: 1.3 📊 完整評估框架 + 真實財經新聞 + LLM 標籤
+**版本**: 1.2 ✨ 支援真實財經新聞 + LLM 標籤
 **技術棧**: OpenAI GPT-4o + Neo4j + Python 3.11 + LlamaIndex (規劃中)
 
 ## 專案目標
@@ -162,5 +162,5 @@ uv run python scripts/fetch_financial_news.py  # 下載真實財經新聞
 本專案為教學與研究用途。請遵守 LlamaIndex、Neo4j 與 OpenAI 使用條款。
 
 ---
-**作者**: GraphRAG 團隊
-**聯絡**: [您的聯絡方式]
+**作者**: Nils Liu
+**聯絡**: [Nils Liu](https://www.linkedin.com/in/nilsliu/)

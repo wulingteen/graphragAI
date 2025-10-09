@@ -130,10 +130,18 @@ def generate_cypher(
     )
 
     payload = json.loads(response.choices[0].message.content)
+    action = payload.get("action")
     cypher = payload.get("cypher", "")
-    if "LIMIT" not in cypher.upper():
-        cypher = f"{cypher.rstrip().rstrip(';')} LIMIT {limit}"
-    payload["cypher"] = cypher
+    if (not action) and (not cypher):
+        action = "explain"
+    if action == "cypher" and cypher:
+        if "LIMIT" not in cypher.upper():
+            cypher = f"{cypher.rstrip().rstrip(';')} LIMIT {limit}"
+        payload["cypher"] = cypher
+        payload["action"] = "cypher"
+    else:
+        payload["action"] = "explain"
+        payload["cypher"] = ""
     return payload
 
 
@@ -204,7 +212,26 @@ def interactive_loop(
 
         try:
             payload = generate_cypher(client, model, question, default_limit)
-            cypher = payload["cypher"]
+            action = payload.get("action", "cypher" if payload.get("cypher") else "explain")
+
+            if action == "explain":
+                if show_cypher:
+                    print(f"\n🧠 LLM 推論: {payload.get('thought', 'n/a')}")
+                    print("📝 本問題屬概念性解說，略過 Cypher 與 DB 查詢\n")
+                # 概念解說：直接用 LLM 說明，不查資料庫
+                response = client.chat.completions.create(
+                    model=model,
+                    temperature=0.2,
+                    messages=[
+                        {"role": "system", "content": "你是資深 GraphRAG 顧問，面向銀行理專做概念解說。請勿引用資料庫。"},
+                        {"role": "user", "content": question},
+                    ],
+                )
+                answer = response.choices[0].message.content.strip()
+                print(f"\n🤖 回覆:\n{answer}\n")
+                continue
+
+            cypher = payload.get("cypher", "")
             if show_cypher:
                 print(f"\n🧠 LLM 推論: {payload.get('thought', 'n/a')}")
                 print(f"📝 產生的 Cypher:\n{cypher}\n")
@@ -235,15 +262,29 @@ def main():
     if args.question:
         try:
             payload = generate_cypher(client, args.model, args.question, args.limit)
-            cypher = payload["cypher"]
-            if args.show_cypher:
-                print(f"🧠 LLM 推論: {payload.get('thought', 'n/a')}")
-                print(f"📝 產生的 Cypher:\n{cypher}\n")
-
-            rows = run_cypher(cypher)
-            print(f"📦 Neo4j 回傳 {len(rows)} 筆")
-            answer = generate_answer(client, args.model, args.question, cypher, rows)
-            print(f"\n🤖 回覆:\n{answer}\n")
+            action = payload.get("action", "cypher" if payload.get("cypher") else "explain")
+            if action == "explain":
+                if args.show_cypher:
+                    print(f"🧠 LLM 推論: {payload.get('thought', 'n/a')}")
+                    print("📝 本問題屬概念性解說，略過 Cypher 與 DB 查詢\n")
+                response = client.chat.completions.create(
+                    model=args.model,
+                    temperature=0.2,
+                    messages=[
+                        {"role": "system", "content": "你是資深 GraphRAG 顧問，面向銀行理專做概念解說。請勿引用資料庫。"},
+                        {"role": "user", "content": args.question},
+                    ],
+                )
+                print(f"\n🤖 回覆:\n{response.choices[0].message.content.strip()}\n")
+            else:
+                cypher = payload.get("cypher", "")
+                if args.show_cypher:
+                    print(f"🧠 LLM 推論: {payload.get('thought', 'n/a')}")
+                    print(f"📝 產生的 Cypher:\n{cypher}\n")
+                rows = run_cypher(cypher)
+                print(f"📦 Neo4j 回傳 {len(rows)} 筆")
+                answer = generate_answer(client, args.model, args.question, cypher, rows)
+                print(f"\n🤖 回覆:\n{answer}\n")
         except Exception as exc:
             print(f"❌ 查詢失敗: {exc}")
     else:

@@ -95,6 +95,16 @@ uv run python src/kg/builder.py
 uv run python src/utils/neo4j_client.py
 ```
 
+### 8. NL 查詢（Explain / Cypher）
+
+```bash
+# 概念型（Explain）：不查 DB，說明傳統 RAG 問題與 GraphRAG 優勢
+uv run python scripts/nl_neo4j_chat.py --question "高維向量檢索為何在長對話會失真？" --show-cypher
+
+# 數據型（Cypher）：查 Neo4j 並回覆
+uv run python scripts/nl_neo4j_chat.py --question "陳俊宏理專最近推薦了哪些產品？" --show-cypher
+```
+
 ## 下一步
 
 當前已完成：
