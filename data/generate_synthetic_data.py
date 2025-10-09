@@ -73,6 +73,19 @@ class SyntheticDataGenerator:
             "負向": ["擔心", "不滿", "失望", "虧損", "風險太高"],
         }
 
+        self.locations = [
+            {"branch": "台北信義分行", "region": "北區", "address": "台北市信義區松高路100號"},
+            {"branch": "台北大安分行", "region": "北區", "address": "台北市大安區仁愛路四段200號"},
+            {"branch": "桃園藝文分行", "region": "北區", "address": "桃園市桃園區中正路500號"},
+            {"branch": "新竹光復分行", "region": "中區", "address": "新竹市光復路二段300號"},
+            {"branch": "台中公益分行", "region": "中區", "address": "台中市西屯區公益路118號"},
+            {"branch": "台中逢甲分行", "region": "中區", "address": "台中市西屯區文華路66號"},
+            {"branch": "台南永康分行", "region": "南區", "address": "台南市永康區中正路200號"},
+            {"branch": "高雄漢神分行", "region": "南區", "address": "高雄市前鎮區中山二路777號"},
+            {"branch": "高雄美術館分行", "region": "南區", "address": "高雄市鼓山區青海路50號"},
+            {"branch": "花蓮中正分行", "region": "東區", "address": "花蓮市中正路300號"},
+        ]
+
     def generate_conversation(self, conv_id: int) -> Dict:
         """生成單一對話"""
         advisor = random.choice(self.advisor_names)
@@ -110,6 +123,8 @@ class SyntheticDataGenerator:
                 "timestamp": (timestamp + timedelta(minutes=i * 2)).isoformat(),
             })
 
+        location = random.choice(self.locations)
+
         return {
             "doc_id": f"conv_{conv_id:04d}",
             "title": f"{client}與{advisor}的理財諮詢",
@@ -117,6 +132,7 @@ class SyntheticDataGenerator:
             "advisor": advisor,
             "client": client,
             "product": product,
+            "location": location,
             "turns": turns,
             "created_at": timestamp.isoformat(),
         }
@@ -144,12 +160,15 @@ class SyntheticDataGenerator:
 
         timestamp = datetime.now() - timedelta(days=random.randint(1, 365))
 
+        location = random.choice(self.locations)
+
         return {
             "doc_id": f"news_{news_id:04d}",
             "title": template["title"],
             "source": "news",
             "content": template["content"].format(advisor=advisor, client=client),
             "mentions": [advisor, client],
+            "location": location,
             "created_at": timestamp.isoformat(),
         }
 

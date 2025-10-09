@@ -99,11 +99,24 @@ class SimpleExtractor:
             created_at=conv["created_at"]
         )
 
-        persons = []
-        events = []
-        times = []
-        emotions = []
-        relationships = []
+        persons: List[Person] = []
+        events: List[Event] = []
+        times: List[Time] = []
+        emotions: List[Emotion] = []
+        locations: List[Location] = []
+        relationships: List[Relationship] = []
+
+        location_info = conv.get("location")
+        location_node = None
+        location_id = None
+        if location_info:
+            location_node = Location(
+                branch=location_info.get("branch"),
+                region=location_info.get("region"),
+                address=location_info.get("address"),
+            )
+            locations.append(location_node)
+            location_id = location_info.get("branch") or location_info.get("address") or location_info.get("region")
 
         # 抽取人員
         advisor = Person(
@@ -168,6 +181,14 @@ class SimpleExtractor:
                 weight=1.0
             ))
 
+            if location_id:
+                relationships.append(Relationship(
+                    type=RelationType.OCCURS_AT,
+                    source_id=event.event_id,
+                    target_id=location_id,
+                    weight=1.0
+                ))
+
             # 關係：Person -> Emotion
             if intensity > 0.3:
                 relationships.append(Relationship(
@@ -208,6 +229,7 @@ class SimpleExtractor:
             persons=persons,
             events=events,
             times=times,
+            locations=locations,
             emotions=emotions,
             relationships=relationships
         )
@@ -222,11 +244,24 @@ class SimpleExtractor:
             created_at=news["created_at"]
         )
 
-        persons = []
+        persons: List[Person] = []
+        locations: List[Location] = []
         for name in news.get("mentions", []):
             # 簡單判斷角色（實際需 NER）
             role = PersonRole.ADVISOR if any(x in name for x in ["林", "陳", "王", "張", "李"]) else PersonRole.CLIENT
             persons.append(Person(name=name, role=role, persona_tags=[]))
+
+        location_info = news.get("location")
+        location_node = None
+        location_id = None
+        if location_info:
+            location_node = Location(
+                branch=location_info.get("branch"),
+                region=location_info.get("region"),
+                address=location_info.get("address"),
+            )
+            locations.append(location_node)
+            location_id = location_info.get("branch") or location_info.get("address") or location_info.get("region")
 
         # 簡化：將新聞視為一個 Event
         event = Event(
@@ -247,11 +282,20 @@ class SimpleExtractor:
             )
         ]
 
+        if location_id:
+            relationships.append(Relationship(
+                type=RelationType.OCCURS_AT,
+                source_id=event.event_id,
+                target_id=location_id,
+                weight=1.0
+            ))
+
         return ExtractionResult(
             doc=doc,
             persons=persons,
             events=[event],
             times=[time],
+            locations=locations,
             emotions=[],
             relationships=relationships
         )

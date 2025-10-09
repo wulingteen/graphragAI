@@ -120,9 +120,27 @@ class KGBuilder:
         query = f"""
         MATCH (a), (b)
         WHERE
-            (a.name = $source_id OR a.event_id = $source_id OR a.doc_id = $source_id OR a.ts = $source_id)
+            (
+                a.name = $source_id OR
+                a.event_id = $source_id OR
+                a.doc_id = $source_id OR
+                a.ts = $source_id OR
+                a.branch = $source_id OR
+                a.region = $source_id OR
+                a.address = $source_id OR
+                a.emotion_id = $source_id
+            )
             AND
-            (b.name = $target_id OR b.event_id = $target_id OR b.doc_id = $target_id OR b.ts = $target_id)
+            (
+                b.name = $target_id OR
+                b.event_id = $target_id OR
+                b.doc_id = $target_id OR
+                b.ts = $target_id OR
+                b.branch = $target_id OR
+                b.region = $target_id OR
+                b.address = $target_id OR
+                b.emotion_id = $target_id
+            )
         MERGE (a)-[r:{rel.type.value}]->(b)
         SET r.weight = $weight,
             r += $props
