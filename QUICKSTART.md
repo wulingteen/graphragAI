@@ -21,12 +21,23 @@ vim .env
 ### 2. 安裝依賴
 
 ```bash
-# 使用 uv 建立虛擬環境
 uv venv
+# 或使用現有虛擬環境（可選）
+source .venv/bin/activate
 
-# 安裝專案依賴（含 requests、openai 等選用套件）
 uv pip install -r requirements.txt
+uv run python -m spacy download zh_core_web_sm
 ```
+
+> `zh_core_web_sm` 是規則式抽取 (`src/etl/extractor.py`) 的必備模型。如果偏好使用專案指令，也可以執行 `make install`（等效於安裝依賴 + 下載 spaCy 模型）。
+
+### 2.1 驗證環境（選用）
+
+```bash
+./verify_setup.sh
+```
+
+這支腳本會一次檢查資料檔案、Python 依賴、Docker/Neo4j 狀態與核心腳本是否就緒。
 
 ### 3. 生成合成資料
 
@@ -93,35 +104,51 @@ uv run python src/kg/builder.py --input data/processed/extraction_results_llm.js
 uv run python src/kg/builder.py
 ```
 
-### 7. 測試連線
+### 7. 驗證 Neo4j 與標籤
 
 ```bash
 uv run python src/utils/neo4j_client.py
+uv run python scripts/verify_labels.py
 ```
+
+第一個指令確認 Neo4j 連線與基礎索引，第二個指令列出所有自訂標籤並驗證標籤查詢是否正常。
+
+### 8. 探索與評估（選用）
+
+```bash
+# 向量 vs. 圖檢索 Demo
+make demo
+
+# 圖結構評估（預定義 Cypher）
+make eval
+
+# 自然語言 RAG 評估（需 OPENAI_API_KEY）
+make eval-nl
+
+# 啟動自然語言查詢介面
+uv run python scripts/nl_neo4j_chat.py --limit 10
+```
+
+`make eval` 與 `make eval-nl` 會將報告輸出到 `reports/` 目錄，檢查最新的 JSON 以了解系統指標。
 
 ## 下一步
 
-當前已完成：
-- ✅ 專案骨架
-- ✅ Neo4j 配置
-- ✅ 資料模型 Schema（支援動態標籤）
-- ✅ 資料準備：合成對話 + 實際新聞（NewsAPI 抓取腳本）
-- ✅ ETL Pipeline（規則式 + LLM 式）
-- ✅ KG 建構器（含去重、中心性計算、多標籤支援）
-- ✅ LLM 動態標籤提取（受控 15 人物 / 20 事件標籤）✨
-
-待實作（原型階段可選）：
-- ⏳ 向量索引（LlamaIndex）
-- ⏳ 子圖檢索引擎
-- ⏳ 向量 RAG baseline
-- ⏳ 評估框架
-- ⏳ Demo 腳本
+- ✅ `make demo`：比較圖檢索與簡易向量 baseline，快速感受差異
+- ✅ `make eval`：執行圖結構評估並輸出報告到 `reports/graphrag_evaluation_report_*.json`
+- ✅ `make eval-nl`：運行自然語言 RAG 端到端評估，檢查 LLM 回答品質（需 `OPENAI_API_KEY`）
+- ✅ `uv run python scripts/nl_neo4j_chat.py`：透過 NL → Cypher → Neo4j 互動問答，附證據鏈
+- ⏳ LlamaIndex 子圖檢索整合與長期索引持久化（規劃中）
+- ⏳ 向量 RAG baseline 自動化與檢索參數調優工具（規劃中）
 
 ## 常見問題
 
 **Q: Neo4j 無法啟動？**
 
 A: 檢查 Docker Desktop 是否運行，埠 7474/7687 是否被佔用
+
+**Q: ETL 時出現 `ModuleNotFoundError: No module named 'zh_core_web_sm'`？**
+
+A: 需下載 spaCy 中文模型，執行 `uv run python -m spacy download zh_core_web_sm`，或使用 `make install` 自動處理。
 
 **Q: 虛擬環境問題？**
 
@@ -185,6 +212,8 @@ uv run python scripts/verify_labels.py
   - 支援多標籤知識圖譜（受控詞彙：15 人物 / 20 事件）
   - 標籤成本極低（~$0.025 處理全部資料）
 - v1.2: 規劃檢索與評估模組（進行中）
+- v1.3: 圖結構評估框架（`make eval`，輸出報告至 `reports/`）
+- v1.4: 自然語言 RAG 評估 + NL Chat（`make eval-nl`、`scripts/nl_neo4j_chat.py`）
 
 ## 進階功能
 

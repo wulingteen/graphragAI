@@ -136,9 +136,13 @@ python src/kg/incremental_update.py --version v2
 ## 開發指令
 
 ```bash
+make demo      # 圖檢索 vs 向量 baseline Demo
+make eval      # 圖結構評估（輸出 reports/graphrag_evaluation_report_*.json）
+make eval-nl   # 自然語言 RAG 評估（需 OPENAI_API_KEY，輸出 reports/nl_rag_evaluation_report_*.json）
 make test      # 執行測試
 make clean     # 清理資料與容器
 make stop      # 停止 Neo4j
+./verify_setup.sh  # 快速檢查依賴、資料與 Neo4j 狀態（選用）
 
 # LLM 標籤相關 ✨
 uv run python scripts/etl_with_llm_sample.py  # LLM ETL（測試版）
