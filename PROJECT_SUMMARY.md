@@ -31,6 +31,7 @@
 - ✅ `scripts/fetch_financial_news.py`：整合 NewsAPI，快速取得最新新聞
 - ✅ ETL Pipeline（規則式抽取，可擴充至 LLM）
 - ✅ KG 建構器（含去重、中心性計算）
+- ✨ LLM 標籤受控：僅使用 15 個人物類別 / 20 個事件類別，避免語義重疊
 
 ### 3. 檢索層
 - ✅ Cypher 查詢範例（5 種典型情境）

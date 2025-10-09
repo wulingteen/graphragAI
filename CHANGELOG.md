@@ -5,6 +5,8 @@
 ### 新功能
 - 新增 `scripts/fetch_financial_news.py`：透過 NewsAPI 抓取最新財金新聞，覆寫 `data/raw/news.json`（需 `NEWSAPI_KEY`）
 - 新增 `scripts/nl_neo4j_chat.py`：支援理專用自然語言提問，LLM 產生 Cypher 後查詢 Neo4j 並回覆
+- 新增 `src/utils/label_normalizer.py`：將 LLM 產生的標籤收斂成受控集合（Person 15 類、Event 20 類）
+- 更新 `src/etl/llm_extractor.py` prompt，限制標籤僅能從受控詞彙挑選，避免空號與語義重複
 - 調整 `scripts/nl_neo4j_chat.py` 的 Schema 指引與 prompt，使 LLM 嚴格依照現有圖譜屬性
 
 ### 依賴更新

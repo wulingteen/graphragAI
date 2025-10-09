@@ -62,7 +62,7 @@ uv run python scripts/etl_with_llm.py
 
 輸出：
 - `data/processed/extraction_results.json`（規則式）
-- `data/processed/extraction_results_llm.json`（LLM 式，含自定義標籤）
+- `data/processed/extraction_results_llm.json`（LLM 式，標籤自動收斂至 15/20 類）
 
 ### 5. 啟動 Neo4j
 
@@ -189,3 +189,34 @@ uv run python scripts/verify_labels.py
 - **LLM 標籤提取**：[docs/LLM_LABEL_EXTRACTION.md](docs/LLM_LABEL_EXTRACTION.md)
 - **Cypher 查詢範例**：[CHEATSHEET.md](CHEATSHEET.md)
 - **專案架構**：[CLAUDE.md](CLAUDE.md)
+
+## 開發者注意事項 ⚠️
+
+**重要規則**：任何程式碼變更都必須同步更新相關文檔並提交到 GitHub。
+
+詳細開發流程與文檔更新規範請參閱 [CLAUDE.md - Development Workflow & Git Policy](CLAUDE.md#development-workflow--git-policy)
+
+### 快速檢查清單
+提交前確認：
+- [ ] 程式碼功能正常運作
+- [ ] 更新所有相關 `.md` 文檔
+- [ ] 在 CHANGELOG.md 新增條目（如適用）
+- [ ] 程式碼有完整註解
+- [ ] 文檔中的範例已測試
+- [ ] 沒有洩漏 API keys 或敏感資訊
+
+```bash
+# 範例：提交新功能與文檔
+git add src/ scripts/ *.md docs/
+git commit -m "feat: 新增功能 X
+
+- 實作 src/module.py 功能
+- 更新 CLAUDE.md 使用說明
+- 更新 CHANGELOG.md
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+"
+git push origin main
+```

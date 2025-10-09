@@ -89,10 +89,10 @@ uv run python scripts/fetch_financial_news.py --page-size 30
 ⚠️ 請確認 `.env` 或命令列提供 `NEWSAPI_KEY`，並遵守各新聞來源的使用條款。
 
 ### LLM 動態標籤 ✨
-- 使用 OpenAI GPT-4o-mini 自動生成語義豐富標籤
+- 使用 OpenAI GPT-4o-mini，僅從受控詞彙（15 個人物類別 / 20 個事件類別）中挑選最貼切標籤
 - 成本極低：處理 130 個文件僅需 ~$0.025 USD
 - 支援標籤查詢：`MATCH (p:資深理專) RETURN p`
-- 內建標籤收斂：自動將相近標籤彙整為 15 個人物類別、20 個事件類別（其餘歸為「其他」）
+- 內建標籤收斂：相近詞彙自動整併，確保圖譜標籤乾淨一致
 
 ## 子圖檢索流程
 
@@ -143,6 +143,13 @@ uv run python scripts/fetch_financial_news.py  # 下載真實財經新聞
 - 🏷️ [LLM 標籤提取指南 (docs/LLM_LABEL_EXTRACTION.md)](docs/LLM_LABEL_EXTRACTION.md)
 - 🔍 [Cypher 查詢範例 (CHEATSHEET.md)](CHEATSHEET.md)
 - 🏗️ [專案架構 (CLAUDE.md)](CLAUDE.md)
+- 📝 [更新日誌 (CHANGELOG.md)](CHANGELOG.md)
+
+## 開發貢獻
+
+⚠️ **重要**：所有程式碼變更都必須同步更新文檔並提交到 GitHub。
+
+詳細開發規範請參閱 [CLAUDE.md - Development Workflow & Git Policy](CLAUDE.md#development-workflow--git-policy)
 
 ## 授權
 
