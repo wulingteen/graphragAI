@@ -4,6 +4,7 @@ import os
 from typing import List, Dict, Optional
 from pathlib import Path
 import sys
+import yaml
 
 sys.path.append(str(Path(__file__).parent.parent.parent))
 
@@ -49,6 +50,120 @@ class LLMExtractor:
 
         self.client = OpenAI(api_key=self.api_key)
         self.model = model
+
+        self.normalization_config = self._load_normalization_config()
+        self.person_exact_map = self.normalization_config.get("person_exact", {})
+        self.person_keyword_map = self.normalization_config.get("person_keywords", {})
+        self.person_default = self.normalization_config.get("person_default", PersonRole.CLIENT.value)
+
+        self.event_exact_map = self.normalization_config.get("event_exact", {})
+        self.event_keyword_map = self.normalization_config.get("event_keywords", {})
+        self.event_default = self.normalization_config.get("event_default", EventType.INQUIRY.value)
+
+    def _load_normalization_config(self) -> Dict:
+        default_config = {
+            "person_exact": {
+                "資深理專": PersonRole.ADVISOR.value,
+                "投資顧問": PersonRole.ADVISOR.value,
+                "專業理財顧問": PersonRole.ADVISOR.value,
+                "高資產客戶": PersonRole.CLIENT.value,
+                "首次投資者": PersonRole.CLIENT.value,
+            },
+            "person_keywords": {
+                PersonRole.ADVISOR.value: ["理專", "顧問", "advisor", "專員", "經理人"],
+                PersonRole.CLIENT.value: ["客戶", "投資人", "顧客", "用戶", "使用者"],
+                PersonRole.MANAGER.value: ["經理", "branch manager"],
+            },
+            "person_default": PersonRole.CLIENT.value,
+            "event_exact": {
+                "產品推薦": EventType.RECOMMENDATION.value,
+                "投資建議": EventType.RECOMMENDATION.value,
+                "資產配置": EventType.RECOMMENDATION.value,
+                "投資機會": EventType.RECOMMENDATION.value,
+                "風險揭露": EventType.DISCLOSURE.value,
+                "風險提示": EventType.DISCLOSURE.value,
+                "風險管理": EventType.DISCLOSURE.value,
+                "資金配置": EventType.TRANSACTION.value,
+                "資金調整": EventType.TRANSACTION.value,
+                "客戶滿意度": EventType.PRAISE.value,
+                "滿意度反饋": EventType.PRAISE.value,
+                "客戶不滿": EventType.COMPLAINT.value,
+                "不滿意": EventType.COMPLAINT.value,
+                "客訴處理": EventType.COMPLAINT.value,
+            },
+            "event_keywords": {
+                EventType.RECOMMENDATION.value: ["推薦", "建議", "配置", "產品", "提案"],
+                EventType.DISCLOSURE.value: ["揭露", "風險", "提醒", "告知"],
+                EventType.TRANSACTION.value: ["交易", "加碼", "申購", "贖回", "下單", "資金"],
+                EventType.COMPLAINT.value: ["抱怨", "不滿", "客訴", "投訴", "失望"],
+                EventType.PRAISE.value: ["感謝", "滿意", "讚揚", "讚", "稱讚", "肯定"],
+                EventType.INQUIRY.value: ["詢問", "提問", "諮詢", "了解", "問"],
+            },
+            "event_default": EventType.INQUIRY.value,
+        }
+
+        config_path = Path(__file__).parent.parent.parent / "config" / "llm_normalization.yaml"
+        if not config_path.exists():
+            return default_config
+
+        try:
+            with config_path.open("r", encoding="utf-8") as f:
+                loaded = yaml.safe_load(f) or {}
+            merged = default_config.copy()
+            for key, value in loaded.items():
+                if isinstance(value, dict) and key in merged:
+                    merged[key] = value
+                else:
+                    merged[key] = value
+            return merged
+        except Exception as exc:
+            print(f"⚠️  無法讀取 llm_normalization.yaml，改用預設設定：{exc}")
+            return default_config
+
+    def _normalize_person_role(self, raw_role: Optional[str]) -> PersonRole:
+        """將 LLM 輸出的角色字串轉成 PersonRole"""
+        if not raw_role:
+            return self._person_role_from_value(self.person_default)
+
+        role_text = raw_role.strip()
+
+        if role_text in PersonRole._value2member_map_:
+            return PersonRole(role_text)
+
+        mapped_value = self.person_exact_map.get(role_text)
+        if mapped_value:
+            return self._person_role_from_value(mapped_value)
+
+        for target_value, keywords in self.person_keyword_map.items():
+            keywords = keywords or []
+            if any(keyword in role_text for keyword in keywords):
+                return self._person_role_from_value(target_value)
+
+        return self._person_role_from_value(self.person_default)
+
+    def _person_role_from_value(self, value: str) -> PersonRole:
+        return PersonRole._value2member_map_.get(value, PersonRole.CLIENT)
+
+    def _normalize_event_type(self, raw_type: Optional[str]) -> EventType:
+        """將 LLM 輸出的事件類型字串轉成 EventType"""
+        if raw_type in EventType._value2member_map_:
+            return EventType(raw_type)
+
+        text = (raw_type or "").strip()
+
+        mapped_value = self.event_exact_map.get(text)
+        if mapped_value:
+            return self._event_type_from_value(mapped_value)
+
+        for target_value, keywords in self.event_keyword_map.items():
+            keywords = keywords or []
+            if any(keyword in text for keyword in keywords):
+                return self._event_type_from_value(target_value)
+
+        return self._event_type_from_value(self.event_default)
+
+    def _event_type_from_value(self, value: str) -> EventType:
+        return EventType._value2member_map_.get(value, EventType.INQUIRY)
 
     def extract_with_labels(self, text: str, context: str = "銀行理專對話") -> Dict:
         """使用 LLM 提取實體與控制在有限集合的標籤"""
@@ -136,9 +251,10 @@ class LLMExtractor:
         for p_data in llm_result.get("persons", []):
             try:
                 normalized_labels = normalize_person_labels(p_data.get("custom_labels", []))
+                normalized_role = self._normalize_person_role(p_data.get("role"))
                 persons.append(Person(
                     name=p_data["name"],
-                    role=PersonRole(p_data["role"]),
+                    role=normalized_role,
                     custom_labels=normalized_labels
                 ))
             except Exception as e:
@@ -154,10 +270,11 @@ class LLMExtractor:
                 event_id_counter += 1
 
                 normalized_labels = normalize_event_labels(e_data.get("custom_labels", []))
+                normalized_type = self._normalize_event_type(e_data.get("type"))
 
                 event = Event(
                     event_id=event_id,
-                    type=EventType(e_data["type"]),
+                    type=normalized_type,
                     topic=e_data.get("topic", ""),
                     description=e_data.get("description", ""),
                     custom_labels=normalized_labels

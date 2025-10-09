@@ -104,7 +104,7 @@ uv run python src/utils/neo4j_client.py
 - ✅ 資料準備：合成對話 + 實際新聞（NewsAPI 抓取腳本）
 - ✅ ETL Pipeline（規則式 + LLM 式）
 - ✅ KG 建構器（含去重、中心性計算、多標籤支援）
-- ✅ LLM 動態標籤提取（41+ 語義標籤）✨
+- ✅ LLM 動態標籤提取（受控 15 人物 / 20 事件標籤）✨
 
 待實作（原型階段可選）：
 - ⏳ 向量索引（LlamaIndex）
@@ -178,9 +178,8 @@ uv run python scripts/verify_labels.py
 - v1.0: 基礎架構與 KG 建構
 - v1.1: LLM 動態標籤提取 ✨
   - 新增 LLMExtractor（OpenAI GPT-4o-mini）
-  - 支援多標籤知識圖譜
-  - 生成 41+ 語義標籤
-  - 成本極低（~$0.025 處理全部資料）
+  - 支援多標籤知識圖譜（受控詞彙：15 人物 / 20 事件）
+  - 標籤成本極低（~$0.025 處理全部資料）
 - v1.2: 規劃檢索與評估模組（進行中）
 
 ## 進階功能

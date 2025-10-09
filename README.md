@@ -93,6 +93,7 @@ uv run python scripts/fetch_financial_news.py --page-size 30
 - 成本極低：處理 130 個文件僅需 ~$0.025 USD
 - 支援標籤查詢：`MATCH (p:資深理專) RETURN p`
 - 內建標籤收斂：相近詞彙自動整併，確保圖譜標籤乾淨一致
+- 角色與事件類型映射可在 `config/llm_normalization.yaml` 自行擴充，無需修改程式
 
 ## 子圖檢索流程
 
