@@ -1,4 +1,5 @@
 """生成台灣理專語境合成對話資料"""
+import argparse
 import json
 import random
 from datetime import datetime, timedelta
@@ -195,5 +196,30 @@ class SyntheticDataGenerator:
 
 
 if __name__ == "__main__":
-    generator = SyntheticDataGenerator()
-    generator.generate_dataset(n_conversations=100, n_news=30)
+    parser = argparse.ArgumentParser(description="生成台灣理專語境的合成資料集")
+    parser.add_argument(
+        "--conversations",
+        type=int,
+        default=100,
+        help="要產生的對話筆數（預設 100）",
+    )
+    parser.add_argument(
+        "--news",
+        type=int,
+        default=30,
+        help="要產生的新聞筆數（預設 30）",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("data/raw"),
+        help="輸出資料夾（預設 data/raw）",
+    )
+
+    args = parser.parse_args()
+
+    generator = SyntheticDataGenerator(output_dir=args.output_dir)
+    generator.generate_dataset(
+        n_conversations=args.conversations,
+        n_news=args.news,
+    )

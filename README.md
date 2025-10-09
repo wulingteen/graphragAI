@@ -84,6 +84,9 @@ make eval
 ```bash
 # 下載 30 則財經新聞並覆寫 data/raw/news.json
 uv run python scripts/fetch_financial_news.py --page-size 30
+
+# 需要更多合成新聞，可調整參數，例如 100 篇：
+uv run python data/generate_synthetic_data.py --news 100
 ```
 
 ⚠️ 請確認 `.env` 或命令列提供 `NEWSAPI_KEY`，並遵守各新聞來源的使用條款。

@@ -31,7 +31,11 @@ uv pip install -r requirements.txt
 ### 3. 生成合成資料
 
 ```bash
+# 預設：100 對話 + 30 新聞
 uv run python data/generate_synthetic_data.py
+
+# 需要 100 篇新聞？調整參數即可
+uv run python data/generate_synthetic_data.py --news 100
 ```
 
 輸出：
