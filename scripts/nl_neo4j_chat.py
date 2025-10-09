@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
-import re
 
 sys.path.append(str(Path(__file__).parent.parent))
 
@@ -133,50 +132,8 @@ def generate_cypher(
     payload = json.loads(response.choices[0].message.content)
     action = payload.get("action")
     cypher = payload.get("cypher", "")
-
-    # Heuristic classifier: decide if question is data-oriented
-    def is_data_question(q: str) -> bool:
-        q = q.strip()
-        patterns = [
-            r"(幾個|幾位|多少|數量|總數)",
-            r"(列出|有哪些|清單|最近|最新)",
-            r"(資料庫|Neo4j|圖譜|節點|關係)",
-        ]
-        targets = [r"客戶", r"理專", r"事件", r"新聞", r"Doc|Event|Person"]
-        if any(re.search(p, q) for p in patterns) and any(re.search(t, q) for t in targets):
-            return True
-        # simple wh-queries over domain nouns
-        return False
-
-    # Fallback template generator for simple stats questions
-    def guess_fallback_cypher(q: str) -> Optional[str]:
-        q = q.strip()
-        if re.search(r"客戶", q) and re.search(r"(幾個|幾位|多少|數量|總數)", q):
-            return "MATCH (p:Person {role: '客戶'}) RETURN count(p) AS 客戶數"
-        if re.search(r"理專", q) and re.search(r"(幾個|幾位|多少|數量|總數)", q):
-            return "MATCH (p:Person {role: '理專'}) RETURN count(p) AS 理專數"
-        if re.search(r"新聞|news", q) and re.search(r"(幾則|幾個|多少|數量|總數)", q):
-            return "MATCH (d:Doc {source: 'news'}) RETURN count(d) AS 新聞數"
-        if re.search(r"事件", q) and re.search(r"(幾個|多少|數量|總數)", q):
-            return "MATCH (e:Event) RETURN count(e) AS 事件數"
-        if re.search(r"節點", q) and re.search(r"(幾個|多少|數量|總數)", q):
-            return "MATCH (n) RETURN count(n) AS 節點數"
-        if re.search(r"關係", q) and re.search(r"(幾個|多少|數量|總數)", q):
-            return "MATCH ()-[r]->() RETURN count(r) AS 關係數"
-        return None
-
-    # Normalize action
     if (not action) and (not cypher):
         action = "explain"
-
-    # If LLM chose explain but this looks like a data question, synthesize a safe fallback Cypher
-    if (action != "cypher" or not cypher) and is_data_question(question):
-        fallback = guess_fallback_cypher(question)
-        if fallback:
-            cypher = fallback
-            action = "cypher"
-
-    # Finalize payload
     if action == "cypher" and cypher:
         if "LIMIT" not in cypher.upper():
             cypher = f"{cypher.rstrip().rstrip(';')} LIMIT {limit}"
