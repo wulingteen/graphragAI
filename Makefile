@@ -1,4 +1,4 @@
-.PHONY: help setup start stop clean install test demo eval
+.PHONY: help setup start stop clean install test demo eval eval-nl
 
 help:
 	@echo "GraphRAG 銀行理專專案指令："
@@ -8,7 +8,8 @@ help:
 	@echo "  make install  - 安裝 Python 套件"
 	@echo "  make test     - 執行測試"
 	@echo "  make demo     - 執行 Demo（vector vs graph 對比）"
-	@echo "  make eval     - 執行完整評估"
+	@echo "  make eval     - 執行圖結構評估（預定義 Cypher）"
+	@echo "  make eval-nl  - 執行自然語言 RAG 評估（端到端，使用 LLM）"
 	@echo "  make clean    - 清理資料與容器"
 
 setup:
@@ -41,3 +42,6 @@ demo:
 
 eval:
 	uv run python src/eval/run_evaluation.py
+
+eval-nl:
+	uv run python src/eval/run_nl_evaluation.py
