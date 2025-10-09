@@ -240,6 +240,13 @@ uv run python scripts/nl_neo4j_chat.py
 3. Results → LLM synthesizes natural language response
 4. Includes evidence chain tracing
 
+**No-Fabrication Policy** ⚠️ (v1.2.1+):
+- **Strict evidence-based responses**: LLM can ONLY answer based on actual Neo4j query results
+- **Empty results handling**: If no data found, explicitly states "資料庫中沒有找到相關記錄"
+- **No speculation**: Forbidden to use words like "可能", "應該", "據推測"
+- **Temperature reduced**: Set to 0.1 to minimize creativity
+- **Source citation**: Every response includes data count and source information
+
 **Requirements**: OPENAI_API_KEY in `.env`
 
 ## Common Cypher Patterns
@@ -300,12 +307,23 @@ Incremental updates (future): `python src/kg/incremental_update.py --version v2`
 
 ## Important Constraints
 
-1. **No Fabrication**: All responses must trace back to source docs (compliance)
+1. **No Fabrication** ⚠️ CRITICAL: All responses must trace back to source docs (compliance)
+   - Natural language query tool enforces strict evidence-based responses (v1.2.1+)
+   - Empty query results trigger explicit "no data found" messages
+   - LLM forbidden from speculation, guessing, or using probabilistic language
+   - Every response includes source citation (data count + query method)
+
 2. **Evidence Chains Required**: Every answer needs `[doc_id] → [node] -[edge]-> [node]` path
+
 3. **Run Order**: Data generation → ETL → KG build → Demo/Query
+
 4. **Neo4j Dependency**: Most functionality requires Neo4j running (except data generation/ETL)
+
 5. **APOC Optional**: Community detection degrades gracefully without APOC plugin
+
 6. **Label Normalization**: LLM-generated labels automatically merged to prevent explosion (v1.2+)
+
+7. **Cypher Syntax**: Must use Neo4j 5.x syntax (`COUNT {}` not `SIZE(pattern)`) (v1.2.1+)
 
 ## Extending the System
 

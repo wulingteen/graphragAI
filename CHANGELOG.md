@@ -1,6 +1,6 @@
 # 更新日誌
 
-## v1.2.1 - Neo4j 5.x 語法修正 (2025-10-09) 🐛
+## v1.2.1 - Neo4j 5.x 語法修正 & 禁止杜撰政策 (2025-10-09) 🐛
 
 ### Bug 修復
 - **修正 nl_neo4j_chat.py 的 SIZE() 語法錯誤**
@@ -8,20 +8,37 @@
   - 解決：更新 SCHEMA_GUIDE 和 CYTHER_SYSTEM_PROMPT，明確要求使用 `COUNT {}` 子查詢
   - 範例修正：`SIZE((p)-[:REL]->())` → `COUNT { (p)-[:REL]->() }`
 
+### 新功能
+- **強制實施禁止杜撰政策（No-Fabrication Policy）** ⚠️
+  - 更新 ANSWER_SYSTEM_PROMPT，嚴格要求基於證據回答
+  - 新增空結果檢測：查詢無資料時明確告知「資料庫中沒有找到相關記錄」
+  - 禁止使用臆測性詞彙：「可能」、「應該」、「據推測」
+  - Temperature 降至 0.1，減少 LLM 創造性
+  - 每個回應附加資料來源說明（資料筆數 + 查詢方法）
+
 ### 文檔更新
 - CHEATSHEET.md 新增「圖演算法與計數查詢」章節
   - 明確標示正確與錯誤的語法範例
   - 新增理專客戶數量計算範例
-- CLAUDE.md 更新 Cypher 範例
+- CLAUDE.md 更新
+  - Natural Language Query Interface 新增 No-Fabrication Policy 說明
+  - Important Constraints 章節強化禁止杜撰規則
   - 新增 Neo4j 5.x 計數語法說明
   - 新增正確/錯誤範例對比
-- scripts/nl_neo4j_chat.py 優化 prompt
-  - 要求 LLM 使用 Neo4j 5.x 語法
-  - 提供正確的 COUNT {} 範例
+- scripts/nl_neo4j_chat.py 全面優化
+  - 更新 prompt 要求使用 Neo4j 5.x 語法
+  - 實施嚴格的證據導向回答機制
+  - 新增空結果處理邏輯
+
+### 合規性提升
+- 確保所有 AI 回應可追溯到資料來源
+- 防止資訊杜撰導致的合規風險
+- 提供明確的資料來源引用
 
 ### 影響範圍
 - 修復自然語言查詢工具的計數功能
 - 確保所有文檔中的 Cypher 範例符合 Neo4j 5.x 規範
+- 提升系統回應的可信度與合規性
 
 ## v1.2 - 真實財經新聞 & NL 查詢 (2025-10-09) ✨
 

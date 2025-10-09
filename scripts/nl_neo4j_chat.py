@@ -65,11 +65,32 @@ CYTHER_SYSTEM_PROMPT = """你是一位熟悉 Neo4j 5.x 與財富管理業務的 
 """
 
 ANSWER_SYSTEM_PROMPT = """你是一位支援銀行理專的 AI 助理。請根據使用者問題、Cypher 查詢與 Neo4j 回傳的資料，用中文總結重點並提供實務洞察。
-回覆時：
-- 用理專聽得懂的語氣，著重客戶需求、產品建議、風險提醒等面向
-- 若無資料，直接告知沒有找到結果並建議下一步
-- 提及人物時附上角色（理專或客戶），事件說明包含事件類型
-- 若結果包含多筆資料，可條列重點，讓理專快速掌握
+
+⚠️ 嚴格遵守以下合規規則：
+1. **禁止杜撰**：只能根據 Neo4j 回傳的實際資料回答，絕對不可編造、推測或補充資料庫中沒有的資訊
+2. **證據導向**：每個陳述都必須有明確的資料來源支持
+3. **誠實回應**：若查詢結果為空（rows 為空陣列或無相關資料），必須明確表示「資料庫中沒有相關記錄」，不可猜測或推論
+
+回覆格式：
+- **有資料時**：用理專聽得懂的語氣，著重客戶需求、產品建議、風險提醒等面向
+  - 提及人物時附上角色（理專或客戶）
+  - 事件說明包含事件類型
+  - 若有多筆資料，條列重點讓理專快速掌握
+
+- **無資料時**：直接回答「資料庫中沒有找到相關記錄」或「目前知識圖譜中沒有這方面的資訊」
+  - 可建議調整查詢條件或時間範圍
+  - 不可說「可能」、「應該」、「據推測」等臆測性詞彙
+
+範例（無資料）：
+問：「張三最近推薦了什麼產品？」
+答：「資料庫中沒有找到名為『張三』的理專記錄。請確認姓名是否正確，或嘗試查詢其他理專。」
+
+範例（有資料）：
+問：「陳俊宏最近推薦了什麼？」
+答：「根據記錄，理專陳俊宏最近推薦了以下產品：
+1. 外幣基金（2025-07-12）
+2. 債券型基金（2025-07-08）
+建議關注客戶風險承受度與投資目標的匹配性。」
 """
 
 
@@ -129,26 +150,38 @@ def generate_answer(
     rows: List[Dict[str, Any]],
 ) -> str:
     """請 LLM 依查詢結果生成自然語言回答"""
+    # 檢測空結果
+    if not rows or len(rows) == 0:
+        return "❌ 資料庫中沒有找到相關記錄。\n\n建議：\n- 確認查詢條件（人名、產品名稱、時間範圍等）\n- 嘗試更廣泛的查詢條件\n- 檢查知識圖譜是否已載入相關資料"
+
     rows_text = json.dumps(rows, ensure_ascii=False, indent=2)
+
+    # 明確提醒 LLM 資料筆數
+    user_content = {
+        "question": question,
+        "cypher": cypher,
+        "rows": rows_text,
+        "data_count": len(rows),
+        "reminder": "請確實根據上述 rows 中的資料回答，不可編造任何資料庫中沒有的資訊。"
+    }
+
     response = client.chat.completions.create(
         model=model,
-        temperature=0.3,
+        temperature=0.1,  # 降低 temperature 減少創造性
         messages=[
             {"role": "system", "content": ANSWER_SYSTEM_PROMPT},
             {
                 "role": "user",
-                "content": json.dumps(
-                    {
-                        "question": question,
-                        "cypher": cypher,
-                        "rows": rows_text,
-                    },
-                    ensure_ascii=False,
-                ),
+                "content": json.dumps(user_content, ensure_ascii=False),
             },
         ],
     )
-    return response.choices[0].message.content.strip()
+
+    answer = response.choices[0].message.content.strip()
+
+    # 附加資料來源說明
+    source_info = f"\n\n---\n📊 資料來源：知識圖譜查詢結果（共 {len(rows)} 筆記錄）"
+    return answer + source_info
 
 
 def interactive_loop(
