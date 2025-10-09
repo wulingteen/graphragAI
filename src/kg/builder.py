@@ -138,7 +138,9 @@ class KGBuilder:
             })
             self.stats["relationships"] += 1
         except Exception as e:
-            # 靜默失敗（部分關係可能因節點不存在而失敗）
+            # Log failures for debugging (verbose mode for troubleshooting)
+            if False:  # Set to True for debugging
+                print(f"⚠️  關係建立失敗 {rel.type.value}: {rel.source_id} → {rel.target_id} | {e}")
             pass
 
     def build_from_extraction(self, result: ExtractionResult):

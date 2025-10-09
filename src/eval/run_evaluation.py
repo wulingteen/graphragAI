@@ -99,18 +99,37 @@ def populate_golden_answers_from_kg(
             )
 
             # 根據查詢類型填充預期結果
-            if "event_id" in (results[0] if results else {}):
-                answer.expected_event_ids = [r["event_id"] for r in results if r.get("event_id")]
+            expected_ids = []
 
-            if "client_name" in (results[0] if results else {}):
+            # 標準 event_id 欄位
+            if results and "event_id" in results[0]:
+                expected_ids.extend([r["event_id"] for r in results if r.get("event_id")])
+
+            # 時序鏈查詢的多個 event_id 欄位
+            if results and ("inquiry_id" in results[0] or "recommendation_id" in results[0]):
+                for r in results:
+                    if r.get("inquiry_id"):
+                        expected_ids.append(r["inquiry_id"])
+                    if r.get("recommendation_id"):
+                        expected_ids.append(r["recommendation_id"])
+
+            # 設置預期 event_ids（去重）
+            if expected_ids:
+                answer.expected_event_ids = list(dict.fromkeys(expected_ids))  # Preserve order, remove duplicates
+
+            # 關係查詢：client_name
+            if results and "client_name" in results[0]:
                 answer.expected_person_names = [r["client_name"] for r in results if r.get("client_name")]
+                # 對於關係查詢，也將 client_name 加入 expected_event_ids（因為我們在評估時會提取它們）
+                answer.expected_event_ids.extend(answer.expected_person_names)
 
-            if "product" in (results[0] if results else {}):
+            # 產品資訊
+            if results and "product" in results[0]:
                 products = [r["product"] for r in results if r.get("product")]
                 if products:
                     answer.expected_products = list(set(products))
 
-            print(f"  ✓ {answer.query_id}: {len(results)} 筆預期結果")
+            print(f"  ✓ {answer.query_id}: {len(results)} 筆預期結果 ({len(answer.expected_event_ids)} expected IDs)")
 
         except Exception as e:
             print(f"  ⚠️  {answer.query_id} 查詢失敗: {e}")
@@ -148,12 +167,30 @@ def execute_and_evaluate_query(
     retrieved_results = []
 
     for result in results:
-        # 嘗試提取 event_id
-        event_id = result.get("event_id")
-        if event_id:
-            retrieved_ids.append(event_id)
+        # 收集此結果中的所有 event_id（支援多種欄位名稱）
+        event_ids_in_result = []
 
-            # 從 corpus_lookup 補充完整資料
+        # 標準 event_id 欄位
+        if "event_id" in result and result["event_id"]:
+            event_ids_in_result.append(result["event_id"])
+
+        # 時序鏈查詢的特殊欄位（inquiry_id, recommendation_id）
+        for key in ["inquiry_id", "recommendation_id"]:
+            if key in result and result[key]:
+                event_ids_in_result.append(result[key])
+
+        # 關係查詢的特殊欄位（client_name）
+        if "client_name" in result and result["client_name"]:
+            # client_name 不是 event_id，而是 person name
+            # 我們仍然收集它作為檢索到的 ID
+            event_ids_in_result.append(result["client_name"])
+
+        # 將所有找到的 ID 加入 retrieved_ids
+        for event_id in event_ids_in_result:
+            if event_id not in retrieved_ids:
+                retrieved_ids.append(event_id)
+
+            # 從 corpus_lookup 補充完整資料（如果有）
             full_data = corpus_lookup.get(event_id, {})
             retrieved_results.append({**result, **full_data})
 

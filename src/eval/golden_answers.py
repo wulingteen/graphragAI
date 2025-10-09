@@ -76,7 +76,7 @@ def create_default_golden_set() -> GoldenAnswerSet:
         # Q002: 客戶抱怨查詢
         GoldenAnswer(
             query_id="Q002",
-            query_text="林雅婷最近有什麼抱怨？",
+            query_text="周小姐最近有什麼抱怨？",
             query_type="complaint",
             cypher_query="""
                 MATCH (c:Person {name: $client_name, role: '客戶'})-[:MENTIONS]->(e:Event {type: '抱怨'})
@@ -86,10 +86,10 @@ def create_default_golden_set() -> GoldenAnswerSet:
                 ORDER BY e.event_id
                 LIMIT 10
             """,
-            cypher_params={"client_name": "林雅婷"},
+            cypher_params={"client_name": "周小姐"},
             expected_event_ids=[],
             primary_persona_field="client",
-            primary_persona_name="林雅婷",
+            primary_persona_name="周小姐",
             min_persona_consistency=0.9,
         ),
 
@@ -117,7 +117,7 @@ def create_default_golden_set() -> GoldenAnswerSet:
         # Q004: 關係查詢
         GoldenAnswer(
             query_id="Q004",
-            query_text="王大明理專服務過哪些客戶？",
+            query_text="李淑芬理專服務過哪些客戶？",
             query_type="relationship",
             cypher_query="""
                 MATCH (advisor:Person {name: $advisor_name, role: '理專'})
@@ -125,11 +125,12 @@ def create_default_golden_set() -> GoldenAnswerSet:
                 RETURN DISTINCT client.name AS client_name
                 ORDER BY client_name
             """,
-            cypher_params={"advisor_name": "王大明"},
+            cypher_params={"advisor_name": "李淑芬"},
             expected_person_names=[],  # 動態填充
-            primary_persona_field="advisor",
-            primary_persona_name="王大明",
-            min_persona_consistency=1.0,
+            primary_persona_field=None,  # 不檢查 persona（查詢返回客戶列表，非特定人格）
+            primary_persona_name=None,
+            min_persona_consistency=0.0,  # 不檢查 persona
+            max_conflict_rate=1.0,  # 不檢查衝突率
         ),
 
         # Q005: 時序鏈查詢

@@ -53,7 +53,11 @@ class Neo4jClient:
     def execute_write(self, query: str, parameters: Optional[Dict[str, Any]] = None) -> Any:
         """執行寫入操作"""
         with self.driver.session() as session:
-            return session.execute_write(lambda tx: tx.run(query, parameters or {}))
+            def work(tx):
+                result = tx.run(query, parameters or {})
+                # Consume result to ensure transaction commits
+                return [record for record in result]
+            return session.execute_write(work)
 
     def create_constraints(self):
         """建立 Schema 約束"""
