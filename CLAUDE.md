@@ -244,6 +244,8 @@ uv run python scripts/nl_neo4j_chat.py
 
 ## Common Cypher Patterns
 
+⚠️ **Neo4j 5.x Syntax**: Use `COUNT {}` subquery for pattern counting, NOT `SIZE(pattern)`
+
 ```cypher
 -- 2-hop relationship exploration (critical for indirect connections)
 MATCH path = (client:Person {role: '客戶'})-[:MENTIONS]->(:Event)-[:BEFORE*0..2]->
@@ -269,9 +271,27 @@ RETURN p.name, e.description, e.topic
 MATCH (p:Person)
 WHERE '高資產客戶' IN p.custom_labels
 RETURN count(p)
+
+-- ✅ Correct: Count relationships using COUNT {} subquery (Neo4j 5.x)
+MATCH (p:Person {role: '理專'})
+RETURN p.name AS 理專, COUNT { (p)-[:INTERACTS_WITH]->(:Person) } AS 客戶數
+ORDER BY 客戶數 DESC
+
+-- ✅ Correct: Calculate node degree centrality
+MATCH (n)
+WITH n, COUNT { (n)--() } AS degree
+RETURN labels(n)[0] AS type, n.name, degree
+ORDER BY degree DESC
+LIMIT 10
+
+-- ❌ Wrong: SIZE(pattern) will cause syntax error in Neo4j 5.x
+-- MATCH (p:Person) RETURN p.name, SIZE((p)-[:INTERACTS_WITH]->()) AS count  -- DO NOT USE
 ```
 
-**Important**: Always add `LIMIT` clause to prevent performance issues on large graphs.
+**Important**:
+- Always add `LIMIT` clause to prevent performance issues on large graphs
+- Use `COUNT {}` subquery syntax for pattern counting in Neo4j 5.x
+- Avoid deprecated `SIZE(pattern)` - it will throw syntax errors
 
 ## Data Versioning
 

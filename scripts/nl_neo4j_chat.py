@@ -44,9 +44,12 @@ SCHEMA_GUIDE = """
   • 需要額外資料（如產品、金額）時，用 OPTIONAL MATCH。
   • 避免假設不存在的屬性或額外標籤。
   • 回傳欄位請命名清楚，如 `AS 客戶`, `AS 理專`, `AS 事件描述`。
+  • ⚠️ 計數語法：必須使用 COUNT {} 子查詢，不可使用 SIZE(pattern)
+    正確: COUNT { (p)-[:INTERACTS_WITH]->(:Person) }
+    錯誤: SIZE((p)-[:INTERACTS_WITH]->(:Person))
 """
 
-CYTHER_SYSTEM_PROMPT = """你是一位熟悉 Neo4j 與財富管理業務的 Cypher 專家助理。使用者是銀行理專，想根據圖譜內容了解客戶互動、產品推薦、風險揭露等資訊。
+CYTHER_SYSTEM_PROMPT = """你是一位熟悉 Neo4j 5.x 與財富管理業務的 Cypher 專家助理。使用者是銀行理專，想根據圖譜內容了解客戶互動、產品推薦、風險揭露等資訊。
 請將理專的自然語言提問轉換成可以在下列圖譜上執行的 Cypher 查詢。
 務必：
 - 完整閱讀 schema 說明，僅使用其中提到的節點/屬性/標籤
@@ -55,6 +58,10 @@ CYTHER_SYSTEM_PROMPT = """你是一位熟悉 Neo4j 與財富管理業務的 Cyph
   - "thought": 你簡短的思考（中文）
 - 每個查詢都要帶 LIMIT（若使用者沒指定就用預設值）
 - 針對財務情境選擇合適的條件，例如 Person.role、Event.type 或產品名稱
+- ⚠️ Neo4j 5.x 語法規則：
+  - 計數必須用 COUNT {} 子查詢，例如: COUNT { (p)-[:REL]->(:Node) }
+  - 絕對不可使用 SIZE(pattern)，這會導致語法錯誤
+  - 範例正確寫法: MATCH (p:Person) RETURN p.name, COUNT { (p)-[:INTERACTS_WITH]->(:Person) } AS count
 """
 
 ANSWER_SYSTEM_PROMPT = """你是一位支援銀行理專的 AI 助理。請根據使用者問題、Cypher 查詢與 Neo4j 回傳的資料，用中文總結重點並提供實務洞察。

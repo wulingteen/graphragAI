@@ -161,15 +161,31 @@ ORDER BY cnt DESC
 
 > 提示：系統會自動將語義相近的標籤彙整成有限集合（人物約 15 類、事件約 20 類，其餘統一為「其他」），查詢時更容易解讀。
 
-### 圖演算法
+### 圖演算法與計數查詢
+
+⚠️ **重要**：Neo4j 5.x 必須使用 `COUNT {}` 子查詢語法，不可使用 `SIZE(pattern)`
 
 ```cypher
-// 計算節點度數（中心性）- 新版語法
+// ✅ 正確：計算節點度數（中心性）
 MATCH (n)
 WITH n, COUNT { (n)--() } AS degree
 RETURN labels(n)[0] AS type, n.name AS name, degree
 ORDER BY degree DESC
 LIMIT 10
+
+// ✅ 正確：理專的客戶數量
+MATCH (p:Person {role: '理專'})
+RETURN p.name AS 理專, COUNT { (p)-[:INTERACTS_WITH]->(:Person) } AS 客戶數
+ORDER BY 客戶數 DESC
+
+// ✅ 正確：計算事件提及次數
+MATCH (e:Event)
+RETURN e.event_id, e.topic, COUNT { (e)<-[:MENTIONS]-() } AS 提及次數
+ORDER BY 提及次數 DESC
+LIMIT 10
+
+// ❌ 錯誤：舊版 SIZE() 語法（會報錯）
+// MATCH (p:Person) RETURN p.name, SIZE((p)-[:INTERACTS_WITH]->()) AS count
 
 // 尋找孤立節點
 MATCH (n)
