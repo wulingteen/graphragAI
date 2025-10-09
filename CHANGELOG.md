@@ -1,5 +1,126 @@
 # 更新日誌
 
+## v1.4 - 自然語言 RAG 端到端評估 (2025-10-09) 🤖
+
+### 重大新功能
+- **完整的自然語言 RAG 評估框架** ✨
+  - 整合 `nl_neo4j_chat.py` 邏輯，實現端到端評估流程
+  - 評估流程：問題 → LLM 生成 Cypher → Neo4j 執行 → LLM 生成答案 → 品質評估
+  - 與 v1.3 圖結構評估形成互補（預定義 Cypher vs LLM 生成 Cypher）
+
+### 新增文件
+1. **`src/eval/nl_golden_answers.py`** (200+ 行)
+   - 8 個自然語言測試問題集
+   - 包含期望答案、必需實體、關鍵詞檢查
+   - 支援 No-Fabrication 測試（NL-Q006: 不存在的理專）
+
+2. **`src/eval/nl_rag_evaluator.py`** (300+ 行)
+   - NL-RAG 端到端評估器類
+   - 整合 Cypher 生成、執行、答案生成全流程
+   - 基於規則的答案品質評估
+   - 修復 Neo4j Node 對象 JSON 序列化問題
+
+3. **`src/eval/run_nl_evaluation.py`** (250+ 行)
+   - 完整評估運行腳本
+   - 聚合指標統計、彩色報告輸出
+   - JSON 評估報告自動保存
+
+### 評估指標 (新增)
+**階段成功率**:
+- Cypher 生成成功率
+- Cypher 執行成功率
+- 答案生成成功率
+
+**品質指標**:
+- 答案品質分數 (0-1)
+- 事實正確性分數 (0-1)
+- 完整性分數 (0-1)
+
+**時間統計**:
+- Cypher 生成耗時 (~2.7s)
+- Neo4j 查詢耗時 (~28ms)
+- 答案生成耗時 (~2.3s)
+- 總耗時 (~4.7s/query)
+
+### 評估測試案例 (8 個)
+| ID | 問題 | 類型 | 目的 |
+|---|---|---|---|
+| NL-Q001 | 陳俊宏理專推薦產品 | recommendation | Persona 一致性 |
+| NL-Q002 | 周小姐抱怨 | complaint | Persona 一致性 + 關係理解 |
+| NL-Q003 | 基金交易查詢 | transaction | 開放式查詢 |
+| NL-Q004 | 李淑芬服務客戶 | relationship | 圖拓撲查詢 |
+| NL-Q005 | 詢問→推薦流程 | temporal | 時序鏈追蹤 |
+| NL-Q006 | 王大明推薦（不存在） | no_data | No-Fabrication 測試 |
+| NL-Q007 | 服務客戶最多理專 | aggregation | COUNT 聚合查詢 |
+| NL-Q008 | 基金績效不滿客戶 | complaint | 複合條件查詢 |
+
+### Makefile 更新
+```bash
+make eval      # v1.3 圖結構評估（預定義 Cypher）
+make eval-nl   # v1.4 自然語言 RAG 評估（端到端）
+```
+
+### 測試結果 (初次運行)
+- **通過率**: 75% (6/8)
+- **Cypher 生成成功率**: 100%
+- **Cypher 執行成功率**: 100%
+- **平均品質分數**: 0.75
+
+**失敗案例分析**:
+- NL-Q002: LLM 生成錯誤的 Cypher（使用 FEELS 關係而非 MENTIONS）
+- NL-Q003: JSON 序列化錯誤（已修復）
+
+### Bug 修復
+- **修復 Neo4j Node 對象 JSON 序列化錯誤** (commit: 8235dff)
+  - 新增 `_make_serializable()` 方法
+  - 遞歸轉換 Node/Relationship 對象為可序列化字典
+  - 確保評估報告能正確保存
+
+### 成本估算
+- **模型**: GPT-4o-mini
+- **預計成本**: ~$0.05 USD（8 個查詢，包含 Cypher 生成 + 答案生成）
+- **平均耗時**: ~4.7 秒/查詢
+
+### 需求
+⚠️ **必需**:
+- `OPENAI_API_KEY` 環境變數
+- Neo4j 正在運行 (`make start`)
+- 知識圖譜已建構（v1.3.1 修復後的版本）
+
+### 使用方式
+```bash
+# 執行自然語言 RAG 評估
+make eval-nl
+
+# 手動執行
+uv run python src/eval/run_nl_evaluation.py
+
+# 查看評估報告
+ls -lt reports/nl_rag_evaluation_report_*.json | head -1
+cat reports/nl_rag_evaluation_report_YYYYMMDD_HHMMSS.json | jq
+```
+
+### 與 v1.3 的對比
+| 特性 | v1.3 圖結構評估 | v1.4 NL-RAG 評估 |
+|---|---|---|
+| **Cypher 來源** | 預先定義 | LLM 生成 |
+| **評估重點** | 圖結構完整性 | 端到端 RAG 流程 |
+| **依賴 LLM** | ❌ | ✅ (需 API key) |
+| **評估指標** | Relevance, Precision, Recall | 答案品質, 事實正確性 |
+| **成本** | 免費 | ~$0.05/run |
+| **耗時** | ~1ms/query | ~4.7s/query |
+| **目標** | 驗證 KG 數據 | 驗證 RAG 系統 |
+
+### 下一步計劃 (v1.5)
+- [ ] 實現 LLM-as-Judge 高級評估（使用 LLM 評分答案品質）
+- [ ] 添加錯誤分析與診斷功能
+- [ ] Cypher 生成錯誤類型分類
+- [ ] 答案幻覺檢測機制
+- [ ] 評估報告視覺化（HTML/PDF）
+- [ ] 支援自定義評估集編輯
+
+---
+
 ## v1.3.1 - 關鍵錯誤修復：KG 關係建立 (2025-10-09) 🐛
 
 ### 重大 Bug 修復
