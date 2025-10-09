@@ -139,9 +139,34 @@ class NLRAGEvaluator:
         """執行 Cypher 查詢，返回 (結果, 錯誤訊息)"""
         try:
             results = neo4j_client.execute_query(cypher)
-            return results, None
+            # 將 Neo4j Node/Relationship 對象轉換為可序列化的字典
+            serializable_results = []
+            for record in results:
+                serializable_record = {}
+                for key, value in record.items():
+                    serializable_record[key] = self._make_serializable(value)
+                serializable_results.append(serializable_record)
+            return serializable_results, None
         except Exception as e:
             return [], str(e)
+
+    def _make_serializable(self, obj):
+        """將 Neo4j 對象轉換為可序列化的格式"""
+        # 處理 Neo4j Node
+        if hasattr(obj, '_properties'):
+            return dict(obj)
+        # 處理 Neo4j Relationship
+        elif hasattr(obj, 'type'):
+            return {"type": obj.type, "properties": dict(obj)}
+        # 處理列表
+        elif isinstance(obj, list):
+            return [self._make_serializable(item) for item in obj]
+        # 處理字典
+        elif isinstance(obj, dict):
+            return {k: self._make_serializable(v) for k, v in obj.items()}
+        # 其他類型直接返回
+        else:
+            return obj
 
     def generate_answer(
         self,
