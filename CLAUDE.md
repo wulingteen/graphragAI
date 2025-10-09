@@ -300,6 +300,174 @@ LIMIT 10
 - Use `COUNT {}` subquery syntax for pattern counting in Neo4j 5.x
 - Avoid deprecated `SIZE(pattern)` - it will throw syntax errors
 
+## Evaluation Framework (src/eval/) ✨ v1.3
+
+### Overview
+
+Complete evaluation system to measure GraphRAG performance against baseline metrics.
+
+**Core Components**:
+- `golden_answers.py`: Golden Answer Set definition and management
+- `metrics.py`: Evaluation metrics calculation (PersonaConsistency, ConflictRate, Relevance, etc.)
+- `run_evaluation.py`: Main evaluation pipeline
+
+### Evaluation Metrics
+
+**Primary Metrics** (GraphRAG-specific):
+- **PersonaConsistency ≥0.85**: Measures how well retrieved results maintain persona coherence (e.g., all results from same advisor)
+- **ConflictRate ≤0.70**: Background conflict rate (1 - PersonaConsistency), target: reduce by 30% from baseline
+- Formula: `ConflictRate = 1.0 - PersonaConsistency`
+
+**Secondary Metrics** (Standard IR):
+- **Relevance@K**: Hit rate of relevant results in top-K (default K=10)
+- **Precision**: True positives / Retrieved results
+- **Recall**: True positives / Expected results
+- **TemporalCoherence**: Completeness of BEFORE/AFTER chains in results
+- **Latency**: Query execution time in milliseconds
+
+### Golden Answer Set
+
+Located in `src/eval/golden_answers.py`, defines standard test cases with expected outputs.
+
+**Default Evaluation Set** (v1.0):
+- **Q001**: Advisor recommendation query (tests persona consistency for advisors)
+- **Q002**: Client complaint query (tests persona consistency for clients)
+- **Q003**: Transaction query (tests relevance without persona requirements)
+- **Q004**: Relationship query (tests graph topology traversal)
+- **Q005**: Temporal chain query (tests BEFORE/AFTER edge utilization)
+
+Each `GoldenAnswer` includes:
+- `query_id`, `query_text`, `query_type`
+- `cypher_query`, `cypher_params`: Standard Cypher query
+- `expected_event_ids`, `expected_person_names`, `expected_products`: Ground truth
+- `primary_persona_field`, `primary_persona_name`: Persona validation
+- `min_relevance`, `min_persona_consistency`, `max_conflict_rate`: Thresholds
+
+**Dynamic Population**:
+Golden answers are dynamically filled from Neo4j KG at evaluation time to reflect actual data state.
+
+### Running Evaluation
+
+```bash
+# Execute full evaluation
+make eval
+
+# Manual execution
+uv run python src/eval/run_evaluation.py
+
+# View latest report
+ls -lt reports/evaluation_report_*.json | head -1
+cat reports/evaluation_report_YYYYMMDD_HHMMSS.json | jq
+```
+
+**Prerequisites**:
+1. Neo4j must be running (`make start`)
+2. Knowledge graph must be built (`uv run python src/kg/builder.py --reset`)
+3. Raw data must exist (`data/raw/conversations.json`, `data/raw/news.json`)
+
+### Evaluation Report
+
+**Console Output**:
+- Summary: Total/Passed/Failed queries, pass rate
+- Average metrics across all queries
+- Target achievement status (Persona ≥0.85, Conflict ↓30%)
+- Individual query results with pass/fail reasons
+
+**JSON Report** (`reports/evaluation_report_*.json`):
+```json
+{
+  "timestamp": "2025-10-09T12:00:00",
+  "summary": {
+    "total_queries": 5,
+    "passed_queries": 4,
+    "failed_queries": 1,
+    "pass_rate": 0.8,
+    "avg_relevance": 0.75,
+    "avg_persona_consistency": 0.88,
+    "avg_conflict_rate": 0.12,
+    ...
+  },
+  "individual_results": [...]
+}
+```
+
+### Pass/Fail Criteria
+
+A query **passes** if:
+1. `Relevance@K >= min_relevance` (default 0.8)
+2. `PersonaConsistency >= min_persona_consistency` (default 0.85, if persona required)
+3. `ConflictRate <= max_conflict_rate` (default 0.15, if persona required)
+
+Overall evaluation **passes** if:
+- Pass rate ≥ 80% (exit code 0)
+- Otherwise fails (exit code 1)
+
+### Extending the Evaluation Set
+
+**Adding New Test Cases**:
+Edit `src/eval/golden_answers.py` → `create_default_golden_set()`:
+
+```python
+GoldenAnswer(
+    query_id="Q006",
+    query_text="新查詢問題",
+    query_type="custom_type",
+    cypher_query="MATCH ... RETURN ...",
+    cypher_params={"param": "value"},
+    expected_event_ids=[],  # Will be filled dynamically
+    primary_persona_field="advisor",
+    primary_persona_name="王大明",
+    min_relevance=0.7,
+    min_persona_consistency=0.85,
+)
+```
+
+**Creating Custom Evaluation Sets**:
+```python
+from src.eval.golden_answers import GoldenAnswerSet, GoldenAnswer
+
+custom_set = GoldenAnswerSet(
+    version="custom_1.0",
+    description="Custom test scenarios",
+    answers=[...]
+)
+```
+
+### Metric Calculation Examples
+
+```python
+from src.eval.metrics import (
+    calculate_relevance_at_k,
+    calculate_persona_consistency,
+    evaluate_single_query,
+)
+
+# Relevance@K
+relevance = calculate_relevance_at_k(
+    retrieved_ids=["evt_001", "evt_002", "evt_003"],
+    expected_ids=["evt_001", "evt_002", "evt_004"],
+    k=10
+)  # Returns: 0.67 (2 hits out of 3 expected)
+
+# Persona consistency
+results = [
+    {"advisor": "陳俊宏"},
+    {"advisor": "陳俊宏"},
+    {"advisor": "王大明"},  # Conflict
+]
+consistency = calculate_persona_consistency(
+    results, "advisor", "陳俊宏"
+)  # Returns: 0.67 (2/3 match)
+```
+
+### Performance Benchmarks
+
+**Expected Performance** (130 documents, ~1600 relationships):
+- Single query latency: < 50ms (graph), < 100ms (with LLM)
+- Full evaluation (5 queries): < 5 seconds
+- PersonaConsistency: ≥0.85 for persona-specific queries
+- ConflictRate: ≤0.70 (30% reduction from baseline 1.0)
+
 ## Data Versioning
 
 Graph snapshots should be versioned in `data/graphs/v1`, `v2`, etc.
@@ -372,13 +540,20 @@ uv run python scripts/verify_labels.py
 - Ports: 7474 (HTTP), 7687 (Bolt)
 - Data persistence: `./neo4j_data` directory (gitignored)
 
-## Testing Strategy (To Be Implemented)
+## Testing Strategy
 
+### Unit Tests (To Be Implemented)
 When writing tests:
 1. Use pytest fixtures for Neo4j test database
 2. Mock `neo4j_client` for unit tests of business logic
 3. Integration tests should use `make start` + test data subset
-4. Evaluation metrics (PersonaConsistency ≥0.85, ConflictRate ↓≥30%) require golden answer set
+
+### Evaluation Tests ✨ v1.3 (Implemented)
+**Comprehensive evaluation framework** with golden answer sets:
+- Run `make eval` to execute full evaluation suite
+- Metrics: PersonaConsistency ≥0.85, ConflictRate ≤0.70 (30% reduction)
+- 5 test scenarios covering persona queries, transactions, relationships, temporal chains
+- See **Evaluation Framework** section above for details
 
 ## File Locations
 
@@ -393,6 +568,11 @@ When writing tests:
 - Neo4j client: `src/utils/neo4j_client.py`
 - Demo script: `src/demo.py`
 
+### Evaluation Framework (src/eval/) ✨ v1.3
+- Golden answer set: `src/eval/golden_answers.py`
+- Metrics calculation: `src/eval/metrics.py`
+- Main evaluation runner: `src/eval/run_evaluation.py`
+
 ### Utility Scripts (scripts/)
 - `fetch_financial_news.py`: Download real news from NewsAPI (v1.2+)
 - `nl_neo4j_chat.py`: Natural language query interface (v1.2+)
@@ -405,6 +585,7 @@ When writing tests:
 - `data/processed/`: ETL outputs (extraction_results.json, extraction_results_llm.json)
 - `data/graphs/`: Versioned KG snapshots (future use)
 - `data/indexes/`: Vector indexes (future LlamaIndex integration)
+- `reports/`: Evaluation reports (evaluation_report_*.json) ✨ v1.3
 
 ## Key Documentation
 
@@ -418,6 +599,8 @@ When writing tests:
 
 ## Version History
 
+- **v1.3** (2025-10-09): Complete evaluation framework (PersonaConsistency, ConflictRate, Golden Answers)
+- **v1.2.1** (2025-10-09): Neo4j 5.x syntax fixes + No-Fabrication policy
 - **v1.2** (2025-10-09): Real news fetching + NL query interface + label normalization
 - **v1.1** (2025-10-08): LLM-based extraction + multi-label support
 - **v1.0** (2025-10-08): Initial GraphRAG prototype (rule-based ETL, 6 node types, 7 relationships)
@@ -454,7 +637,98 @@ uv run python src/kg/builder.py --reset --force
 
 ## Development Workflow & Git Policy
 
-### Documentation Update Rule ⚠️ CRITICAL
+### Core Development Principles ⚠️ CRITICAL
+
+#### 1. Generalization First - No Ad-Hoc Solutions 🎯
+
+**ALL feature requests and bug fixes MUST use generalized, reusable solutions. Avoid special-case implementations.**
+
+This principle ensures:
+- **Maintainability**: Solutions work for current and future use cases
+- **Scalability**: Code can handle new requirements without major refactoring
+- **Consistency**: Similar problems solved in similar ways
+- **Reduced Technical Debt**: No accumulation of special-case code
+
+**Decision Framework**:
+```
+When implementing a feature, ask:
+1. Can this solution handle similar cases in the future?
+2. Is this configurable/extensible without code changes?
+3. Would this require duplication for similar features?
+4. Does this introduce coupling to specific data/logic?
+
+If any answer is "No" → Redesign for generalization
+```
+
+**Examples**:
+
+❌ **Bad (Ad-Hoc Solution)**:
+```python
+# Hard-coded special case for one specific query
+def answer_customer_count_question(question: str):
+    if "客戶數" in question:
+        return "MATCH (p:Person) RETURN COUNT { (p)-[:INTERACTS_WITH]->() }"
+    # What about other count queries? Copy-paste this?
+```
+
+✅ **Good (Generalized Solution)**:
+```python
+# Configurable schema guide + LLM generation
+SCHEMA_GUIDE = """
+計數語法：必須使用 COUNT {} 子查詢
+範例：COUNT { (p)-[:REL]->(:Node) }
+"""
+# LLM learns pattern, handles all count queries
+def generate_cypher(question: str, schema: str):
+    return llm.generate(question, schema)
+```
+
+❌ **Bad (Special Case)**:
+```python
+# Only handles one specific label
+def find_senior_advisors():
+    return neo4j.query("MATCH (p:資深理專) RETURN p")
+
+# Now what? Add find_junior_advisors()? find_vip_clients()?
+```
+
+✅ **Good (Generalized)**:
+```python
+# Generic label-based search
+def find_by_custom_label(label: str, node_type: str = "Person"):
+    return neo4j.query(f"MATCH (n:{node_type}:{label}) RETURN n")
+
+# Works for all labels: 資深理專, 高資產客戶, etc.
+```
+
+❌ **Bad (Hard-Coded Logic)**:
+```python
+# Special handling for empty results per query type
+if query_type == "customer_count":
+    return "沒有客戶資料"
+elif query_type == "product_recommendation":
+    return "沒有推薦記錄"
+# ... add 100 more elif?
+```
+
+✅ **Good (Unified Handling)**:
+```python
+# Generic empty result handler
+def handle_empty_result(question: str):
+    return f"資料庫中沒有找到關於「{extract_topic(question)}」的相關記錄。"
+# Works for all query types
+```
+
+**Refactoring Trigger**:
+If you find yourself:
+- Writing `if specific_case:` for individual scenarios
+- Copy-pasting code with minor modifications
+- Hard-coding values that could be parameters
+- Adding special cases to handle new requirements
+
+→ **STOP and redesign for generalization**
+
+#### 2. Documentation Update Rule
 
 **Every code change MUST be accompanied by documentation updates and committed to GitHub.**
 

@@ -1,5 +1,69 @@
 # 更新日誌
 
+## v1.3 - 完整評估框架 (2025-10-09) 📊
+
+### 新功能
+- **評估框架實作** ⚠️ 完整評估系統上線
+  - 新增 `src/eval/golden_answers.py` - Golden Answer Set 管理
+  - 新增 `src/eval/metrics.py` - 評估指標計算（PersonaConsistency, ConflictRate, Relevance, Precision, Recall）
+  - 新增 `src/eval/run_evaluation.py` - 主評估流程
+  - 支援 `make eval` 命令執行完整評估
+
+### 評估指標
+- **PersonaConsistency ≥0.85**: 檢索結果人格一致性
+- **ConflictRate ≤0.70**: 背景衝突率（目標降低 30%）
+- **Relevance@K**: 相關結果命中率
+- **Precision & Recall**: 精確率與召回率
+- **TemporalCoherence**: 時序連貫性
+- **Latency**: 查詢延遲監控
+
+### Golden Answer Set
+- 5 個預設評估案例：
+  - Q001: 理專推薦查詢（測試 Persona 一致性）
+  - Q002: 客戶抱怨查詢（測試 Persona 一致性）
+  - Q003: 交易查詢（測試相關度）
+  - Q004: 關係查詢（測試圖拓撲）
+  - Q005: 時序鏈查詢（測試 BEFORE/AFTER 邊）
+- 動態從 Neo4j 填充預期結果
+- 可擴展支援自定義評估集
+
+### 報告生成
+- 控制台彩色報告（通過/失敗狀態、個別指標、失敗原因）
+- JSON 評估報告自動保存至 `reports/evaluation_report_YYYYMMDD_HHMMSS.json`
+- 聚合指標統計（平均值、分類統計）
+- 目標達成檢查（Persona ≥0.85, Conflict ↓30%）
+
+### 文檔更新
+- CLAUDE.md 更新評估流程說明
+- README.md 新增 `make eval` 命令
+- CHANGELOG.md 新增 v1.3 版本記錄
+- Makefile 的 `eval` 目標現已可用
+
+### 使用方式
+```bash
+# 執行完整評估
+make eval
+
+# 手動執行
+uv run python src/eval/run_evaluation.py
+
+# 查看評估報告
+ls -lt reports/evaluation_report_*.json | head -1
+```
+
+### Breaking Changes
+⚠️ **無重大變更**，向下相容 v1.2.1
+- 需要已建構的知識圖譜（先執行 `make start` + ETL + KG build）
+- 評估通過標準：通過率 ≥ 80%
+
+### 下一步計劃 (v1.4)
+- [ ] 向量 RAG baseline 對比
+- [ ] LlamaIndex 向量索引整合
+- [ ] 自定義評估集編輯工具
+- [ ] 評估報告視覺化（HTML/PDF）
+
+---
+
 ## v1.2.1 - Neo4j 5.x 語法修正 & 禁止杜撰政策 (2025-10-09) 🐛
 
 ### Bug 修復
