@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
 import re
+from typing import Optional
 
 sys.path.append(str(Path(__file__).parent.parent))
 
@@ -139,17 +140,38 @@ def generate_cypher(
         q = q.strip()
         patterns = [
             r"(幾個|幾位|多少|數量|總數)",
-            r"(列出|有哪些|清單|最近|最新)",
-            r"(資料庫|Neo4j|圖譜|節點|關係)",
+            r"(列出|有哪些|清單|全部|清單|名單)",
+            r"(請查|查詢|查資料庫|資料庫|Neo4j|圖譜|節點|關係)",
+            r"(最近|最新|近期)",
         ]
-        targets = [r"客戶", r"理專", r"事件", r"新聞", r"Doc|Event|Person"]
-        if any(re.search(p, q) for p in patterns) and any(re.search(t, q) for t in targets):
-            return True
-        # simple wh-queries over domain nouns
-        return False
+        targets = [r"客戶", r"理專", r"事件", r"新聞", r"Doc|Event|Person", r"Time|時間"]
+        return any(re.search(p, q) for p in patterns) and any(re.search(t, q) for t in targets)
 
-    # Fallback template generator for simple stats questions
-    def guess_fallback_cypher(q: str) -> Optional[str]:
+    # Fallback template generators
+    def guess_list_cypher(q: str) -> Optional[str]:
+        q = q.strip()
+        if re.search(r"理專", q) and re.search(r"(有哪些|列出|清單|全部)", q):
+            return "MATCH (p:Person {role: '理專'}) RETURN p.name AS 理專 ORDER BY 理專 LIMIT 100"
+        if re.search(r"客戶", q) and re.search(r"(有哪些|列出|清單|全部)", q):
+            return "MATCH (p:Person {role: '客戶'}) RETURN p.name AS 客戶 ORDER BY 客戶 LIMIT 100"
+        if re.search(r"新聞|news", q) and re.search(r"(有哪些|列出|清單|全部|最近|最新)", q):
+            return "MATCH (d:Doc {source: 'news'}) RETURN d.doc_id AS doc_id, d.title AS 標題 ORDER BY doc_id DESC LIMIT 20"
+        # 抱怨/不爽的客戶
+        if re.search(r"(不爽|不滿|抱怨|客訴)", q) and re.search(r"客戶", q):
+            return (
+                "MATCH (c:Person {role: '客戶'})-[:MENTIONS]->(e:Event {type:'抱怨'}) "
+                "RETURN DISTINCT c.name AS 客戶, count(e) AS 次數 ORDER BY 次數 DESC LIMIT 20"
+            )
+        # 事件類型列出
+        types = ["詢問", "推薦", "交易", "揭露", "抱怨", "讚揚"]
+        for t in types:
+            if t in q and re.search(r"(有哪些|列出|清單|全部|最近|最新)", q):
+                return (
+                    f"MATCH (e:Event {{type:'{t}'}}) RETURN e.event_id AS 事件, e.description AS 描述 ORDER BY 事件 DESC LIMIT 20"
+                )
+        return None
+
+    def guess_count_cypher(q: str) -> Optional[str]:
         q = q.strip()
         if re.search(r"客戶", q) and re.search(r"(幾個|幾位|多少|數量|總數)", q):
             return "MATCH (p:Person {role: '客戶'}) RETURN count(p) AS 客戶數"
@@ -163,6 +185,15 @@ def generate_cypher(
             return "MATCH (n) RETURN count(n) AS 節點數"
         if re.search(r"關係", q) and re.search(r"(幾個|多少|數量|總數)", q):
             return "MATCH ()-[r]->() RETURN count(r) AS 關係數"
+        # 綜合總覽
+        if re.search(r"請查|查資料庫|資料庫|圖譜|Neo4j", q):
+            return (
+                "CALL { MATCH (p:Person {role:'客戶'}) RETURN count(p) AS 客戶數 } "
+                "CALL { MATCH (p:Person {role:'理專'}) RETURN count(p) AS 理專數 } "
+                "CALL { MATCH (e:Event) RETURN count(e) AS 事件數 } "
+                "CALL { MATCH (d:Doc {source:'news'}) RETURN count(d) AS 新聞數 } "
+                "RETURN 客戶數, 理專數, 事件數, 新聞數"
+            )
         return None
 
     # Normalize action
@@ -171,7 +202,7 @@ def generate_cypher(
 
     # If LLM chose explain but this looks like a data question, synthesize a safe fallback Cypher
     if (action != "cypher" or not cypher) and is_data_question(question):
-        fallback = guess_fallback_cypher(question)
+        fallback = guess_list_cypher(question) or guess_count_cypher(question)
         if fallback:
             cypher = fallback
             action = "cypher"
