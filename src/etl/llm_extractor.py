@@ -34,7 +34,7 @@ except ImportError:
 class LLMExtractor:
     """LLM-based 抽取器（支援自定義標籤）"""
 
-    def __init__(self, api_key: Optional[str] = None, model: str = "gpt-4o-mini"):
+    def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
         """初始化 LLM 抽取器
 
         Args:
@@ -49,7 +49,17 @@ class LLMExtractor:
             raise ValueError("請設定 OPENAI_API_KEY 環境變數或傳入 api_key 參數")
 
         self.client = OpenAI(api_key=self.api_key)
-        self.model = model
+        self.model = model or os.getenv("OPENAI_MODEL") or "gpt-4o-mini"
+
+        temperature_env = os.getenv("OPENAI_TEMPERATURE")
+        if temperature_env is not None:
+            try:
+                self.temperature = float(temperature_env)
+            except ValueError:
+                print(f"⚠️  OPENAI_TEMPERATURE 無法解析為數字，將改用模型預設值：{temperature_env}")
+                self.temperature = None
+        else:
+            self.temperature = None
 
         self.normalization_config = self._load_normalization_config()
         self.person_exact_map = self.normalization_config.get("person_exact", {})
@@ -210,15 +220,19 @@ class LLMExtractor:
 請直接返回 JSON，不要加入額外說明。"""
 
         try:
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=[
+            request_kwargs = {
+                "model": self.model,
+                "messages": [
                     {"role": "system", "content": "你是金融知識圖譜專家，擅長實體抽取與標籤生成。"},
                     {"role": "user", "content": prompt}
                 ],
-                temperature=0.3,
-                response_format={"type": "json_object"}
-            )
+                "response_format": {"type": "json_object"}
+            }
+
+            if self.temperature is not None:
+                request_kwargs["temperature"] = self.temperature
+
+            response = self.client.chat.completions.create(**request_kwargs)
 
             result = json.loads(response.choices[0].message.content)
             return result

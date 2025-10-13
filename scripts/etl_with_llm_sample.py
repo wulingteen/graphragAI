@@ -1,5 +1,6 @@
 """使用 LLM 進行 ETL 批次處理（測試版：前 5 個文件）"""
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -38,8 +39,10 @@ def main():
     print("🤖 啟動 LLM-based ETL 處理（測試模式：前 5 個對話）...")
 
     # 初始化提取器
+    model_name = os.getenv("OPENAI_MODEL")
+
     try:
-        extractor = LLMExtractor(model="gpt-4o-mini")
+        extractor = LLMExtractor(model=model_name)
         print("✓ LLM 提取器初始化成功")
     except Exception as e:
         print(f"❌ 初始化失敗: {e}")
