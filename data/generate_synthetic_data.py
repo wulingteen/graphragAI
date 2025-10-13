@@ -2,9 +2,14 @@
 import argparse
 import json
 import random
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import List, Dict
+
+sys.path.append(str(Path(__file__).parent))
+
+from generate_communication_records import CommunicationRecordGenerator
 
 
 class SyntheticDataGenerator:
@@ -85,6 +90,24 @@ class SyntheticDataGenerator:
             {"branch": "高雄漢神分行", "region": "南區", "address": "高雄市前鎮區中山二路777號"},
             {"branch": "高雄美術館分行", "region": "南區", "address": "高雄市鼓山區青海路50號"},
             {"branch": "花蓮中正分行", "region": "東區", "address": "花蓮市中正路300號"},
+        ]
+
+        # 客戶畫像配置
+        self.age_ranges = ["30-40", "40-50", "50-60", "60+"]
+        self.risk_tolerances = ["保守型", "穩健型", "積極型"]
+        self.investment_experiences = ["新手", "1-3年", "3年以上"]
+        self.asset_ranges = ["<100萬", "100-500萬", "500-1000萬", "1000萬+"]
+        self.investment_goals_pool = [
+            "退休規劃", "子女教育", "財富增值", "資產保值",
+            "被動收入", "短期獲利", "長期投資", "風險分散"
+        ]
+        self.life_events_pool = [
+            "結婚", "生子", "購屋", "創業", "退休",
+            "子女留學", "繼承遺產", "事業轉換"
+        ]
+        self.occupations = [
+            "科技業", "金融業", "醫療業", "教育業", "製造業",
+            "服務業", "自營商", "退休人士", "家庭主婦"
         ]
 
     def generate_conversation(self, conv_id: int) -> Dict:
@@ -173,14 +196,104 @@ class SyntheticDataGenerator:
             "created_at": timestamp.isoformat(),
         }
 
+    def generate_client_profile(self, client_name: str) -> Dict:
+        """生成客戶畫像"""
+        # 根據風險承受度自動推斷相關屬性
+        risk_tolerance = random.choice(self.risk_tolerances)
+
+        # 保守型傾向年長、資產較多、經驗豐富
+        if risk_tolerance == "保守型":
+            age_range = random.choices(
+                self.age_ranges,
+                weights=[0.1, 0.2, 0.4, 0.3]  # 偏向年長
+            )[0]
+            asset_range = random.choices(
+                self.asset_ranges,
+                weights=[0.1, 0.3, 0.4, 0.2]  # 偏向中高資產
+            )[0]
+            preferred_products = random.sample(
+                ["債券基金", "定存", "投資型保單", "平衡型基金"],
+                k=random.randint(1, 3)
+            )
+            goals = random.sample(
+                ["退休規劃", "資產保值", "被動收入", "風險分散"],
+                k=random.randint(1, 3)
+            )
+        # 積極型傾向年輕、願意承擔風險
+        elif risk_tolerance == "積極型":
+            age_range = random.choices(
+                self.age_ranges,
+                weights=[0.4, 0.3, 0.2, 0.1]  # 偏向年輕
+            )[0]
+            asset_range = random.choice(self.asset_ranges)
+            preferred_products = random.sample(
+                ["台股基金", "科技股基金", "ETF", "結構型商品"],
+                k=random.randint(1, 3)
+            )
+            goals = random.sample(
+                ["財富增值", "短期獲利", "長期投資"],
+                k=random.randint(1, 2)
+            )
+        # 穩健型居中
+        else:
+            age_range = random.choice(self.age_ranges)
+            asset_range = random.choice(self.asset_ranges)
+            preferred_products = random.sample(
+                ["平衡型基金", "債券ETF", "高收益債券基金", "REITs基金"],
+                k=random.randint(1, 3)
+            )
+            goals = random.sample(
+                self.investment_goals_pool,
+                k=random.randint(2, 3)
+            )
+
+        investment_experience = random.choices(
+            self.investment_experiences,
+            weights=[0.2, 0.4, 0.4]
+        )[0]
+
+        # 隨機選擇 0-2 個人生事件
+        life_events = random.sample(
+            self.life_events_pool,
+            k=random.randint(0, 2)
+        )
+
+        occupation = random.choice(self.occupations)
+
+        timestamp = datetime.now() - timedelta(days=random.randint(1, 365))
+
+        return {
+            "client_id": f"profile_{client_name}",
+            "name": client_name,
+            "age_range": age_range,
+            "risk_tolerance": risk_tolerance,
+            "investment_experience": investment_experience,
+            "asset_range": asset_range,
+            "investment_goals": goals,
+            "preferred_products": preferred_products,
+            "life_events": life_events,
+            "occupation": occupation,
+            "created_at": timestamp.isoformat(),
+        }
+
     def generate_dataset(self, n_conversations: int = 100, n_news: int = 30):
         """生成完整資料集"""
         conversations = [self.generate_conversation(i) for i in range(n_conversations)]
         news = [self.generate_news_article(i) for i in range(n_news)]
 
+        # 收集所有客戶名稱並生成畫像
+        client_names = set()
+        for conv in conversations:
+            client_names.add(conv["client"])
+
+        client_profiles = [
+            self.generate_client_profile(name) for name in sorted(client_names)
+        ]
+
         # 儲存
         conv_path = self.output_dir / "conversations.json"
         news_path = self.output_dir / "news.json"
+        profiles_path = self.output_dir / "client_profiles.json"
 
         with open(conv_path, "w", encoding="utf-8") as f:
             json.dump(conversations, f, ensure_ascii=False, indent=2)
@@ -188,11 +301,15 @@ class SyntheticDataGenerator:
         with open(news_path, "w", encoding="utf-8") as f:
             json.dump(news, f, ensure_ascii=False, indent=2)
 
+        with open(profiles_path, "w", encoding="utf-8") as f:
+            json.dump(client_profiles, f, ensure_ascii=False, indent=2)
+
         print(f"✓ 已生成 {n_conversations} 筆對話 -> {conv_path}")
         print(f"✓ 已生成 {n_news} 筆新聞 -> {news_path}")
-        print(f"✓ 總計 {n_conversations + n_news} 筆文件")
+        print(f"✓ 已生成 {len(client_profiles)} 筆客戶畫像 -> {profiles_path}")
+        print(f"✓ 總計 {n_conversations + n_news + len(client_profiles)} 筆文件")
 
-        return conversations, news
+        return conversations, news, client_profiles
 
 
 if __name__ == "__main__":
@@ -215,11 +332,43 @@ if __name__ == "__main__":
         default=Path("data/raw"),
         help="輸出資料夾（預設 data/raw）",
     )
+    parser.add_argument(
+        "--phone-communications",
+        type=int,
+        default=30,
+        help="要產生的電話紀錄筆數（預設 30；設為 0 可跳過）",
+    )
+    parser.add_argument(
+        "--email-communications",
+        type=int,
+        default=20,
+        help="要產生的 Email 紀錄筆數（預設 20；設為 0 可跳過）",
+    )
 
     args = parser.parse_args()
 
     generator = SyntheticDataGenerator(output_dir=args.output_dir)
-    generator.generate_dataset(
+    conversations, news, client_profiles = generator.generate_dataset(
         n_conversations=args.conversations,
         n_news=args.news,
     )
+
+    if args.phone_communications > 0 or args.email_communications > 0:
+        comm_generator = CommunicationRecordGenerator(output_dir=args.output_dir)
+        client_names = sorted({conv["client"] for conv in conversations})
+        comm_generator.generate_dataset(
+            n_phone=args.phone_communications,
+            n_email=args.email_communications,
+            use_existing_clients=False,
+            client_names_override=client_names,
+        )
+        total_docs = (
+            len(conversations)
+            + len(news)
+            + len(client_profiles)
+            + args.phone_communications
+            + args.email_communications
+        )
+        print(f"✓ 全部資料共 {total_docs} 筆（含通訊紀錄）")
+    else:
+        print("⚠️  已跳過通訊記錄生成（電話與 Email 筆數皆為 0）")

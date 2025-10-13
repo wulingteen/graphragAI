@@ -29,6 +29,10 @@ class KGBuilder:
 
         if hasattr(node, "name"):
             return f"{base_label}:{node.name}"
+        elif hasattr(node, "client_id"):
+            return f"{base_label}:{node.client_id}"
+        elif hasattr(node, "comm_id"):
+            return f"{base_label}:{node.comm_id}"
         elif hasattr(node, "event_id"):
             return f"{base_label}:{node.event_id}"
         elif hasattr(node, "doc_id"):
@@ -65,6 +69,12 @@ class KGBuilder:
         if base_label == "Person":
             merge_key = "name"
             merge_value = props["name"]
+        elif base_label == "ClientProfile":
+            merge_key = "client_id"
+            merge_value = props["client_id"]
+        elif base_label == "Communication":
+            merge_key = "comm_id"
+            merge_value = props["comm_id"]
         elif base_label == "Event":
             merge_key = "event_id"
             merge_value = props["event_id"]
@@ -124,6 +134,8 @@ class KGBuilder:
                 a.name = $source_id OR
                 a.event_id = $source_id OR
                 a.doc_id = $source_id OR
+                a.client_id = $source_id OR
+                a.comm_id = $source_id OR
                 a.ts = $source_id OR
                 a.branch = $source_id OR
                 a.region = $source_id OR
@@ -135,6 +147,8 @@ class KGBuilder:
                 b.name = $target_id OR
                 b.event_id = $target_id OR
                 b.doc_id = $target_id OR
+                b.client_id = $target_id OR
+                b.comm_id = $target_id OR
                 b.ts = $target_id OR
                 b.branch = $target_id OR
                 b.region = $target_id OR
@@ -180,6 +194,12 @@ class KGBuilder:
 
         for emotion in result.emotions:
             self.create_node(emotion)
+
+        for profile in result.client_profiles:
+            self.create_node(profile)
+
+        for communication in result.communications:
+            self.create_node(communication)
 
         # 建立關係
         for rel in result.relationships:

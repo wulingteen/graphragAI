@@ -12,7 +12,7 @@ This is a **GraphRAG (Graph Retrieval-Augmented Generation)** system for banking
 - Conflict reduction (30%+ target decrease in background conflicts)
 - Evidence traceability (compliance-ready audit trails)
 
-**Current Version**: v1.2 (supports real financial news + LLM labels)
+**Current Version**: v1.4 (supports real financial news + LLM labels + client profiles + communication logs)
 
 ## Development Environment
 
@@ -32,9 +32,9 @@ make stop                                  # Stop Neo4j
 make clean                                 # Clean DB + remove volumes + clear processed data
 
 # Data pipeline (sequential order matters)
-uv run python data/generate_synthetic_data.py     # Generate 130 synthetic docs (100 conv + 30 news)
+uv run python data/generate_synthetic_data.py     # Generate 190 synthetic docs (100 conv + 30 news + 50 comms + 10 profiles)
 uv run python scripts/fetch_financial_news.py     # OR fetch real news from NewsAPI (requires NEWSAPI_KEY)
-uv run python src/etl/extractor.py                # Extract entities/relations (rule-based)
+uv run python src/etl/extractor.py                # Extract entities/relations (rule-based + profiles + communications)
 uv run python scripts/etl_with_llm.py             # OR use LLM extraction (requires OPENAI_API_KEY)
 uv run python src/kg/builder.py --reset           # Build knowledge graph (use --reset first time)
 
@@ -42,6 +42,8 @@ uv run python src/kg/builder.py --reset           # Build knowledge graph (use -
 uv run python scripts/nl_neo4j_chat.py            # Natural language query interface for advisors
 uv run python scripts/verify_labels.py            # Verify LLM-generated labels
 uv run python scripts/etl_with_llm_sample.py      # Test LLM extraction on first 5 docs
+uv run python scripts/test_client_profiles.py     # Test client profile feature (v1.4+)
+uv run python scripts/test_communication_records.py  # Test communication records feature (v1.4+)
 
 # Running demos and tests
 make demo                                  # Run interactive demo (5 query examples)
@@ -60,9 +62,9 @@ uv run pytest tests/test_etl.py::test_extract_conversation -v
 
 ### Data Flow (Critical Sequence)
 ```
-Raw JSON (conversations/news)
+Raw JSON (conversations/news/client_profiles/communications)
   ↓ [Option A: Synthetic]
-data/generate_synthetic_data.py → data/raw/*.json
+data/generate_synthetic_data.py → data/raw/*.json (100 conv + 30 news + 50 communications + 10 profiles)
   ↓ [Option B: Real News]
 scripts/fetch_financial_news.py → data/raw/news.json (覆寫)
   ↓
@@ -74,7 +76,7 @@ LabelNormalizer (收斂標籤至受控詞彙: 15 person + 20 event)
   ↓
 KG Builder: Neo4j writer with MERGE deduplication + multi-label support
   ↓
-Neo4j Graph Database (6 node types + 7 relationship types)
+Neo4j Graph Database (8 node types + 10 relationship types)
   ↓
 Retrieval: Cypher queries / NL-to-Cypher (scripts/nl_neo4j_chat.py)
   ↓
@@ -83,21 +85,26 @@ Evidence chains + Response generation
 
 ### Core Schema (config/schema.py)
 
-**6 Node Types**:
+**8 Node Types**:
 - `Person{name, role[客戶/理專/經理], persona_tags[], custom_labels[]}` - Multi-label support
 - `Event{event_id, type[詢問/推薦/交易/揭露/抱怨/讚揚], topic, amount, product, custom_labels[]}`
 - `Time{ts, granularity}` - ISO 8601 timestamps
 - `Location{branch, region}` - Optional physical locations
 - `Emotion{polarity[正向/中性/負向], intensity, keywords}` - Sentiment analysis
-- `Doc{doc_id, title, source[conversation/news], spans[], created_at}` - Source documents
+- `Doc{doc_id, title, source[conversation/news/client_profile], spans[], created_at}` - Source documents
+- `ClientProfile{client_id, name, age_range, risk_tolerance, investment_experience, asset_range, investment_goals[], preferred_products[], life_events[], occupation}` - **✨ v1.4+ Client persona enrichment**
+- `Communication{comm_id, type[電話/Email/...], direction, duration, subject, summary, sentiment_score, sentiment_label, key_points[], action_items[], created_at, completed}` - **✨ v1.4+ Omni-channel logs with sentiment**
 
-**7 Relationship Types**:
+**10 Relationship Types**:
 - `INTERACTS_WITH`: Person ↔ Person (advisor-client interactions)
 - `MENTIONS`: Person/Event → Event/Person (references)
 - `OCCURS_AT`: Event → Time/Location (temporal/spatial grounding)
 - `ABOUT`: Doc → Event/Person (document linkage)
 - `FEELS`: Person → Emotion (sentiment connection)
 - `BEFORE/AFTER`: Event → Event (temporal chains - **critical for context reconstruction**)
+- `HAS_PROFILE`: Person → ClientProfile (**✨ v1.4+ Links clients to their profiles**)
+- `INITIATED_BY`: Communication → Person (outbound actor)
+- `RECEIVED_BY`: Communication → Person (recipient)
 
 **Edge Weight Formula**: `final_weight = α*type + β*semantic + γ*topo`
 - Configured in `.env`: `ALPHA_TYPE_WEIGHT=0.3`, `BETA_SEMANTIC_WEIGHT=0.4`, `GAMMA_TOPO_WEIGHT=0.3`
@@ -205,10 +212,25 @@ neo4j_client.close()
 ### Data Sources
 
 #### Synthetic Data (data/generate_synthetic_data.py)
-- **Default**: Generates 100 conversations + 30 news articles
+- **Default**: Generates 100 conversations + 30 news articles + 50 communication logs + client profiles
 - Taiwan financial advisor context (Chinese names, local products)
 - Covers 6 event types: 詢問/推薦/交易/揭露/抱怨/讚揚
-- Outputs: `data/raw/conversations.json`, `data/raw/news.json`
+- **✨ v1.4+**: Automatically generates client profiles from unique client names + omnichannel communication records with sentiment
+- Outputs: `data/raw/conversations.json`, `data/raw/news.json`, `data/raw/communications.json`, `data/raw/client_profiles.json`
+
+**Client Profile Generation** (v1.4+):
+- Extracts unique client names from conversations
+- Intelligently generates profiles based on risk tolerance:
+  - **保守型**: Older (60+), mid-high assets, prefers bonds/deposits
+  - **積極型**: Younger (30-40), risk-taking, prefers stocks/ETFs
+  - **穩健型**: Balanced approach, mixed portfolio
+- Includes: age_range, risk_tolerance, investment_experience, asset_range, investment_goals, preferred_products, life_events, occupation
+
+**Communication Record Generation** (v1.4+):
+- Telephone + Email templates covering positive/neutral/negative scenarios
+- Auto sentiment scores (`sentiment_score`, `sentiment_label`) + key points + action items
+- Supports advisor/client direction (`來電/去電`, `寄件/收件`) and completion tracking
+- Reuses existing client roster from conversations to maintain persona continuity
 
 #### Real Financial News (scripts/fetch_financial_news.py) ✨ v1.2
 ```bash
@@ -293,12 +315,35 @@ LIMIT 10
 
 -- ❌ Wrong: SIZE(pattern) will cause syntax error in Neo4j 5.x
 -- MATCH (p:Person) RETURN p.name, SIZE((p)-[:INTERACTS_WITH]->()) AS count  -- DO NOT USE
+
+-- ✨ Client Profile queries (v1.4+)
+-- Query client profiles with risk tolerance
+MATCH (p:Person)-[:HAS_PROFILE]->(cp:ClientProfile)
+WHERE cp.risk_tolerance = '保守型'
+RETURN p.name, cp.age_range, cp.asset_range, cp.preferred_products
+
+-- Risk mismatch detection: Conservative clients asking about high-risk products
+MATCH (client:Person)-[:HAS_PROFILE]->(cp:ClientProfile {risk_tolerance: '保守型'})
+MATCH (client)-[:MENTIONS]->(e:Event {type: '詢問'})
+WHERE e.product CONTAINS '股票' OR e.product CONTAINS '科技股'
+RETURN client.name, cp.risk_tolerance, e.product, '⚠ 風險不匹配' AS warning
+
+-- Retirement planning: Find clients approaching retirement
+MATCH (cp:ClientProfile)
+WHERE '退休' IN cp.life_events AND cp.age_range = '60+'
+RETURN cp.name, cp.risk_tolerance, cp.asset_range, cp.preferred_products
+
+-- High-net-worth client segmentation
+MATCH (cp:ClientProfile)
+WHERE cp.asset_range IN ['1000萬+', '500-1000萬']
+RETURN cp.name, cp.risk_tolerance, cp.investment_goals, cp.occupation
 ```
 
 **Important**:
 - Always add `LIMIT` clause to prevent performance issues on large graphs
 - Use `COUNT {}` subquery syntax for pattern counting in Neo4j 5.x
 - Avoid deprecated `SIZE(pattern)` - it will throw syntax errors
+- **v1.4+**: Use ClientProfile for personalized queries and risk management
 
 ## Evaluation Framework (src/eval/) ✨ v1.3
 
@@ -579,9 +624,11 @@ When writing tests:
 - `etl_with_llm.py`: Full LLM extraction pipeline
 - `etl_with_llm_sample.py`: Test LLM extraction on 5 docs
 - `verify_labels.py`: Validate custom label coverage
+- `test_client_profiles.py`: Test client profile feature (v1.4+)
+- `test_communication_records.py`: Test communication records feature (v1.4+)
 
 ### Data Directories
-- `data/raw/`: Original JSON files (conversations.json, news.json)
+- `data/raw/`: Original JSON files (conversations.json, news.json, communications.json, client_profiles.json)
 - `data/processed/`: ETL outputs (extraction_results.json, extraction_results_llm.json)
 - `data/graphs/`: Versioned KG snapshots (future use)
 - `data/indexes/`: Vector indexes (future LlamaIndex integration)
@@ -593,12 +640,14 @@ When writing tests:
 - `QUICKSTART.md`: Step-by-step setup (5 minutes)
 - `IMPLEMENTATION_REPORT.md`: Technical details and future roadmap
 - `CHEATSHEET.md`: Cypher query examples and common commands
-- `CHANGELOG.md`: Version history (v1.0 → v1.1 → v1.2)
+- `CHANGELOG.md`: Version history (v1.0 → v1.1 → v1.2 → v1.3 → v1.4)
 - `docs/LLM_LABEL_EXTRACTION.md`: LLM label extraction guide (v1.1+)
+- `docs/CLIENT_PROFILE_USAGE.md`: Client profile usage guide (v1.4+)
 - `🎉_READY_TO_USE.md`: Immediate usage guide
 
 ## Version History
 
+- **v1.4** (2025-10-13): Client profiles + communication logs (ClientProfile/Communication nodes, HAS_PROFILE/INITIATED_BY/RECEIVED_BY relationships, personalized + omnichannel insights)
 - **v1.3** (2025-10-09): Complete evaluation framework (PersonaConsistency, ConflictRate, Golden Answers)
 - **v1.2.1** (2025-10-09): Neo4j 5.x syntax fixes + No-Fabrication policy
 - **v1.2** (2025-10-09): Real news fetching + NL query interface + label normalization
@@ -641,7 +690,7 @@ uv run python src/kg/builder.py --reset --force
 
 #### 1. Generalization First - No Ad-Hoc Solutions 🎯
 
-**ALL feature requests and bug fixes MUST use generalized, reusable solutions. Avoid special-case implementations.**
+**ALL feature requests and bug fixes MUST use generalized, reusable solutions. Avoid special-case implementations. Codex agents must always prioritize solutions that generalize; do not accept a special-case fix unless you can prove it generalizes across scenarios or the maintainer signs off.**
 
 This principle ensures:
 - **Maintainability**: Solutions work for current and future use cases
@@ -718,6 +767,16 @@ def handle_empty_result(question: str):
     return f"資料庫中沒有找到關於「{extract_topic(question)}」的相關記錄。"
 # Works for all query types
 ```
+
+#### 2. Immediate Git Version Control After Edits ✅
+
+- **After every file modification, capture the change in Git immediately.**  
+  - Stage and commit (with descriptive message) before moving on to the next change.  
+  - Never stack multiple unrelated edits into a single uncommitted state; keep history granular and reviewable.
+- Push frequently so teammates and CI can react quickly.
+- If a change is experimental, either commit to a feature branch or stash before continuing—never leave local edits undocumented.
+
+> Rationale: frequent commits make rollbacks safer, keep code review focused, and ensure we never lose track of work in progress.
 
 **Refactoring Trigger**:
 If you find yourself:

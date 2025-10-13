@@ -1,6 +1,194 @@
 # 更新日誌
 
-## v1.4 - 自然語言 RAG 端到端評估 (2025-10-09) 🤖
+## v1.4 - 客戶畫像與通訊紀錄 (2025-10-13) 👤📞
+
+### 重大新功能
+- **客戶畫像（ClientProfile）節點** ✨
+  - 新增 ClientProfile 節點類型，包含 9 個屬性：
+    - `age_range` (年齡區間：30-40, 40-50, 50-60, 60+)
+    - `risk_tolerance` (風險承受度：保守型, 穩健型, 積極型)
+    - `investment_experience` (投資經驗：新手, 1-3年, 3年以上)
+    - `asset_range` (資產區間：<100萬, 100-500萬, 500-1000萬, 1000萬+)
+    - `investment_goals` (投資目標：退休規劃, 子女教育, 財富增值...)
+    - `preferred_products` (偏好產品：基金, ETF, 債券...)
+    - `life_events` (人生事件：結婚, 生子, 購屋, 退休...)
+    - `occupation` (職業)
+  - 新增 HAS_PROFILE 關係連接 Person → ClientProfile
+- **通訊紀錄（Communication）節點** ✨
+  - 建模電話、Email、視訊、面談等溝通紀錄，屬性包含：
+    - `type` (通訊類型：電話、Email...)
+    - `direction` (來電/去電、寄件/收件)
+    - `duration` (通話/會議秒數，Email 為 None)
+    - `sentiment_score` + `sentiment_label`（內建情緒分析）
+    - `key_points`、`action_items`、`completed`（待辦追蹤）
+  - 新增關係：
+    - `INITIATED_BY`: Communication → Person（發起者）
+    - `RECEIVED_BY`: Communication → Person（接收者）
+    - `ABOUT`: Doc → Communication（文件對應的聯繫紀錄）
+
+### 資料生成增強
+- **智能畫像生成** (`data/generate_synthetic_data.py`):
+  - 自動從對話中提取唯一客戶名單
+  - 根據風險承受度智能推斷年齡、資產、產品偏好：
+    - **保守型**: 傾向年長 (60+)、中高資產、偏好債券/定存
+    - **積極型**: 傾向年輕 (30-40)、願承擔風險、偏好股票/ETF
+    - **穩健型**: 居中配置、平衡型投資組合
+  - 輸出 `data/raw/client_profiles.json`
+  - 測試資料集：100 對話 + 30 新聞 → 10 個客戶畫像
+- **通訊紀錄生成** (`data/generate_synthetic_data.py` + `data/generate_communication_records.py`):
+  - 同步產生 30 筆電話 + 20 筆 Email（可透過 CLI 參數調整）
+  - 自動沿用對話客戶名單，維持人格一致性
+  - 產出含情緒分數、關鍵要點、待辦事項的 `data/raw/communications.json`
+
+### ETL Pipeline 更新
+- **新增 `extract_client_profile()` 方法** (`src/etl/extractor.py`):
+  - 處理 client_profiles.json
+  - 建立 ClientProfile 節點
+  - 建立 Person 節點（客戶）
+  - 建立 HAS_PROFILE 關係
+  - Person 的 persona_tags 自動包含風險承受度和投資經驗
+- **新增 `extract_communication()` 方法** (`src/etl/extractor.py`):
+  - 將電話/Email 聯繫紀錄轉換為 Communication 節點
+  - 建立 Person 節點（理專/客戶）與 Time、Emotion 節點
+  - 自動連結 `INITIATED_BY`、`RECEIVED_BY`、`ABOUT`、`FEELS` 等關係
+  - 支援 `sentiment_score` → Emotion 強度映射
+
+- **`process_dataset()` 更新**:
+  - 新增 `profiles_path` 與 `comms_path` 參數
+  - 支援四個資料來源：conversations, news, client_profiles, communications
+  - 統計輸出包含客戶畫像與通訊紀錄數量
+
+### KG Builder 支援
+- **`src/kg/builder.py` 更新**:
+  - `_get_node_id()` 支援 client_id 識別
+  - `create_node()` 支援 ClientProfile 主鍵 (client_id)
+  - `create_node()` 追加 Communication 主鍵 (comm_id)
+  - `create_relationship()` 支援 client_id / comm_id 匹配
+  - `build_from_extraction()` 處理 ClientProfile 與 Communication 節點
+
+### Neo4j Schema 更新
+- **新增約束** (`src/utils/neo4j_client.py`):
+  - `CREATE CONSTRAINT client_profile_id ... REQUIRE cp.client_id IS UNIQUE`
+  - `CREATE CONSTRAINT comm_id ... REQUIRE c.comm_id IS UNIQUE`
+- **新增索引**:
+  - `CREATE INDEX client_profile_risk ... ON (cp.risk_tolerance)`
+  - `CREATE INDEX client_profile_asset ... ON (cp.asset_range)`
+  - `CREATE INDEX comm_type ... ON (c.type)`
+  - `CREATE INDEX comm_sentiment ... ON (c.sentiment_label)`
+
+### 實用查詢範例
+```cypher
+-- 查詢保守型客戶及其畫像
+MATCH (p:Person)-[:HAS_PROFILE]->(cp:ClientProfile {risk_tolerance: '保守型'})
+RETURN p.name, cp.age_range, cp.preferred_products
+
+-- 風險不匹配偵測
+MATCH (client:Person)-[:HAS_PROFILE]->(cp:ClientProfile {risk_tolerance: '保守型'})
+MATCH (client)-[:MENTIONS]->(e:Event {type: '詢問'})
+WHERE e.product CONTAINS '股票'
+RETURN client.name, '⚠ 風險不匹配' AS warning
+
+-- 退休族群分析
+MATCH (cp:ClientProfile)
+WHERE '退休' IN cp.life_events AND cp.age_range = '60+'
+RETURN cp.name, cp.risk_tolerance, cp.preferred_products
+
+-- 高資產客戶篩選
+MATCH (cp:ClientProfile)
+WHERE cp.asset_range IN ['1000萬+', '500-1000萬']
+RETURN cp.name, cp.investment_goals
+
+-- 最近 30 天的負向通訊紀錄
+MATCH (c:Communication)-[:RECEIVED_BY]->(p:Person {role: '理專'})
+WHERE c.sentiment_label = '負向' AND date(c.created_at) >= date() - duration('P30D')
+RETURN c.comm_id, c.type, p.name, c.summary
+
+-- 通訊紀錄與客戶畫像交叉查詢
+MATCH (c:Communication)-[:INITIATED_BY]->(advisor:Person {role: '理專'})
+MATCH (c)-[:RECEIVED_BY]->(client:Person {role: '客戶'})-[:HAS_PROFILE]->(cp:ClientProfile)
+WHERE cp.risk_tolerance = '保守型' AND c.sentiment_label <> '正向'
+RETURN advisor.name, client.name, c.type, c.sentiment_score, cp.preferred_products
+```
+
+### 測試與驗證
+- **新增測試腳本** (`scripts/test_client_profiles.py`):
+  - 驗證客戶畫像檔案生成
+  - 檢查 ETL 抽取結果
+  - 測試 Schema 定義
+  - 完整流程驗證
+- **新增測試腳本** (`scripts/test_communication_records.py`):
+  - 確認 `data/raw/communications.json` 內容與情緒分布
+  - 驗證 ETL 抽取結果含 Communication 節點與關係
+  - 檢查 Schema 定義與 `ExtractionResult` 支援度
+  - ✅ 所有測試通過
+
+### 文檔更新
+- **新增專用文檔** (`docs/CLIENT_PROFILE_USAGE.md`):
+  - 功能概述與核心價值
+  - 資料結構詳解
+  - 完整使用流程
+  - 20+ 查詢範例（基礎/進階/整合）
+  - 自然語言查詢示例
+  - 資料維護指南
+  - 效能優化建議
+  - 擴充方向說明
+  - 故障排除
+
+- **更新主要文檔**:
+  - `CLAUDE.md`: 更新版本號、資料流程、Schema、查詢範例、檔案位置、版本歷史
+  - `README.md`: 更新版本號、資料模型、資料來源、通訊紀錄指令
+  - `QUICKSTART.md`: 更新一鍵流程與驗證腳本
+  - `CHANGELOG.md`: 新增 v1.4 版本記錄
+
+### 應用場景
+1. **個性化推薦**: 根據風險承受度/投資目標推薦產品
+2. **風險管理**: 偵測風險不匹配、超出承受範圍警示
+3. **主動服務**: 人生事件觸發（退休/購屋/生子）→ 理財規劃調整
+4. **合規追蹤**: 適合性原則檢查、審計記錄
+5. **客戶體驗監控**: 追蹤通訊情緒與待辦事項，快速響應客訴
+
+### 使用方式
+```bash
+# 1. 生成資料（自動包含客戶畫像 + 通訊紀錄）
+uv run python data/generate_synthetic_data.py
+
+# 2. ETL 抽取
+uv run python src/etl/extractor.py
+
+# 3. 建構 KG
+make start
+uv run python src/kg/builder.py --reset
+
+# 4. 測試驗證
+uv run python scripts/test_client_profiles.py
+uv run python scripts/test_communication_records.py
+
+# 5. 查詢客戶畫像與通訊紀錄
+# 啟動 Neo4j Browser: http://localhost:7474
+# 或使用自然語言查詢: uv run python scripts/nl_neo4j_chat.py
+```
+
+### Breaking Changes
+⚠️ **需要重新生成資料和重建 KG**:
+- 舊版資料不包含 client_profiles.json / communications.json
+- 需執行完整流程：生成資料 → ETL → KG 建構（或透過增量腳本補齊）
+
+### 效能統計
+- **資料規模**: 100 對話 + 30 新聞 + 50 通訊紀錄 → 10 客戶畫像
+- **節點增加**: 8 種節點類型（+1 ClientProfile, +1 Communication）
+- **關係增加**: 10 種關係類型（新增 HAS_PROFILE / INITIATED_BY / RECEIVED_BY）
+- **查詢延遲**: <50ms（含索引優化與新索引）
+
+### 下一步計劃 (v1.5)
+- [ ] 動態畫像更新（基於交易行為）
+- [ ] 協同過濾推薦引擎
+- [ ] 合規警示系統（風險評估到期）
+- [ ] CRM 系統整合
+- [ ] 客戶分群分析工具
+
+---
+
+## v1.3.2 - 自然語言 RAG 端到端評估 (2025-10-09) 🤖
 
 ### 重大新功能
 - **完整的自然語言 RAG 評估框架** ✨

@@ -42,16 +42,21 @@ uv run python -m spacy download zh_core_web_sm
 ### 3. 生成合成資料
 
 ```bash
-# 預設：100 對話 + 30 新聞
+# 預設：100 對話 + 30 新聞 + 30 筆電話 + 20 筆 Email + 客戶畫像
 uv run python data/generate_synthetic_data.py
 
 # 需要 100 篇新聞？調整參數即可
 uv run python data/generate_synthetic_data.py --news 100
+
+# 調整通訊紀錄筆數（例如：60 通話 + 40 Email）
+uv run python data/generate_synthetic_data.py --phone-communications 60 --email-communications 40
 ```
 
 輸出：
 - `data/raw/conversations.json` (100 筆對話)
 - `data/raw/news.json` (30 筆新聞，預設為模擬資料)
+- `data/raw/communications.json` (50 筆通訊紀錄，含情緒分析)
+- `data/raw/client_profiles.json` (客戶畫像)
 
 > 想改用真實財經新聞？請先在 `.env` 設定 `NEWSAPI_KEY`（或直接傳入 `--api-key`），再執行：
 > ```bash
@@ -109,9 +114,11 @@ uv run python src/kg/builder.py
 ```bash
 uv run python src/utils/neo4j_client.py
 uv run python scripts/verify_labels.py
+uv run python scripts/test_client_profiles.py
+uv run python scripts/test_communication_records.py
 ```
 
-第一個指令確認 Neo4j 連線與基礎索引，第二個指令列出所有自訂標籤並驗證標籤查詢是否正常。
+前兩個指令確認 Neo4j 連線狀態與標籤配置，後兩個指令則快速檢查客戶畫像與通訊紀錄是否正確生成。
 
 ### 8. 探索與評估（選用）
 

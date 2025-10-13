@@ -1,6 +1,6 @@
 # 讓記憶成群結隊：GraphRAG 銀行理專 AI 系統
 
-**版本**: 1.3 📊 完整評估框架 + 真實財經新聞 + LLM 標籤
+**版本**: 1.4 👤 客戶畫像 + 📞 通訊紀錄 + 完整評估框架 + 真實財經新聞 + LLM 標籤
 **技術棧**: OpenAI GPT-4o + Neo4j + Python 3.11 + LlamaIndex (規劃中)
 
 ## 專案目標
@@ -37,12 +37,35 @@ make demo
 make eval
 ```
 
+## 環境變數設定
+
+專案透過 `.env` 控制檢索與評估行為，`src/utils/config.py` 會在啟動時載入這些值。下表整理 `.env.sample` 中的核心參數與影響：
+
+### 檢索參數 (`# Retrieval Configuration`)
+| 變數 | 預設值 | 用途 |
+| --- | --- | --- |
+| `SUBGRAPH_HOP_LIMIT` | `2` | 控制子圖檢索的 r-hop 範圍；數值越大，拓撲擴散越廣。 |
+| `VECTOR_TOP_K` | `10` | 指定向量檢索階段保留的候選數量，供後續合併與重排。 |
+| `RERANK_TOP_K` | `5` | 合併後進入重排的文段上限；適度降低可減少回覆篇幅。 |
+| `ALPHA_TYPE_WEIGHT` | `0.3` | 邊權重中的類型分量 α，對應 `α*type + β*semantic + γ*topo`。 |
+| `BETA_SEMANTIC_WEIGHT` | `0.4` | 邊權重中的語義分量 β。 |
+| `GAMMA_TOPO_WEIGHT` | `0.3` | 邊權重中的拓撲分量 γ。 |
+
+### 評估參數 (`# Evaluation`)
+| 變數 | 預設值 | 用途 |
+| --- | --- | --- |
+| `EVAL_SCENARIOS` | `news,conversation` | 控制 Demo 與評估時載入的情境標籤，依序對應新聞與長篇對話用例。 |
+| `MIN_PERSONA_CONSISTENCY` | `0.85` | Persona 一致性通過門檻；預設與 `src/eval/metrics.py`、`src/eval/run_evaluation.py` 中的閾值一致。 |
+| `TARGET_CONFLICT_REDUCTION` | `0.30` | 目標背景衝突率下降幅度（相對向量基準）；用於評估報告的成功條件說明。 |
+
+> 若需要調整評估門檻，請同步更新 `.env` 以及 `src/eval/run_evaluation.py` 中的對應變數，或依需求修改 `GoldenAnswer` 設定，確保報告敘述與實際判斷標準一致。
+
 ## 目錄結構
 
 ```
 記憶成群結隊/
 ├── data/
-│   ├── raw/              # 原始資料（對話 + 新聞，可用真實來源覆寫）
+│   ├── raw/              # 原始資料（對話 + 新聞 + 通訊紀錄 + 客戶畫像，可用真實來源覆寫）
 │   ├── processed/        # ETL 後資料
 │   ├── graphs/           # KG 快照（版本化）
 │   └── indexes/          # 向量索引
@@ -68,6 +91,10 @@ make eval
   - LLM 標籤範例：`資深理專`, `高資產客戶`, `風險評估專家`
 - **Event**: `{type[詢問/推薦/交易/揭露], topic, amount?, product?, custom_labels[]}`
   - LLM 標籤範例：`客戶不滿`, `資產配置建議`, `投資決策`
+- **Communication** 📞 (v1.4+): `{comm_id, type[電話/Email/...], direction, duration?, subject?, summary, sentiment_score, sentiment_label, key_points[], action_items[], completed}`
+  - 補齊電話錄音、Email 等聯繫紀錄並內建情緒分析
+- **ClientProfile** 👤 (v1.4+): `{client_id, name, age_range, risk_tolerance, investment_experience, asset_range, investment_goals[], preferred_products[], life_events[], occupation}`
+  - 個性化推薦、風險管理、人生事件追蹤
 - **Time**: `{ts, granularity}`
 - **Location**: `{branch?, region?}`
 - **Emotion**: `{polarity, intensity}`
@@ -75,10 +102,12 @@ make eval
 
 ### 邊類型（含權重）
 - `INTERACTS_WITH`, `MENTIONS`, `OCCURS_AT`, `ABOUT`, `FEELS`, `BEFORE`, `AFTER`
+- `HAS_PROFILE` 👤 (v1.4+): Person → ClientProfile 客戶畫像連結
+- `INITIATED_BY` / `RECEIVED_BY` 📞 (v1.4+): Communication 與 Person 的發起/接收關係
 - **權重計算**: `final_edge = α*type + β*semantic + γ*topo`
 
 ### 資料來源選項
-- **合成資料**：`data/generate_synthetic_data.py`（預設 100 對話 + 30 新聞）
+- **合成資料**：`data/generate_synthetic_data.py`（預設 100 對話 + 30 新聞 + 50 通訊紀錄 📞 + 客戶畫像 👤）
 - **真實新聞**：`scripts/fetch_financial_news.py` 透過 NewsAPI 拉取即時財經新聞，覆寫 `data/raw/news.json`
 
 ```bash
@@ -87,6 +116,9 @@ uv run python scripts/fetch_financial_news.py --page-size 30
 
 # 需要更多合成新聞，可調整參數，例如 100 篇：
 uv run python data/generate_synthetic_data.py --news 100
+
+# 調整通訊紀錄筆數或僅產生 Email/電話：
+uv run python data/generate_synthetic_data.py --phone-communications 60 --email-communications 40
 ```
 
 ⚠️ 請確認 `.env` 或命令列提供 `NEWSAPI_KEY`，並遵守各新聞來源的使用條款。
@@ -149,6 +181,8 @@ uv run python scripts/etl_with_llm_sample.py  # LLM ETL（測試版）
 uv run python scripts/verify_labels.py         # 驗證標籤
 uv run python scripts/nl_neo4j_chat.py         # 理專自然語言查詢 Neo4j
 uv run python scripts/fetch_financial_news.py  # 下載真實財經新聞
+uv run python scripts/test_client_profiles.py  # 客戶畫像驗證
+uv run python scripts/test_communication_records.py  # 通訊紀錄驗證
 ```
 
 ## 完整文檔

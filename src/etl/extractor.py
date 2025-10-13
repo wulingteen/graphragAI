@@ -10,7 +10,8 @@ sys.path.append(str(Path(__file__).parent.parent.parent))
 
 from config.schema import (
     Person, PersonRole, Event, EventType, Time, Emotion, EmotionPolarity,
-    Doc, Relationship, RelationType, ExtractionResult
+    Doc, ClientProfile, Location, Communication, CommunicationType,
+    Relationship, RelationType, ExtractionResult
 )
 
 
@@ -231,6 +232,7 @@ class SimpleExtractor:
             times=times,
             locations=locations,
             emotions=emotions,
+            client_profiles=[],  # conversation 不包含畫像
             relationships=relationships
         )
 
@@ -297,11 +299,186 @@ class SimpleExtractor:
             times=[time],
             locations=locations,
             emotions=[],
+            client_profiles=[],  # news 不包含畫像
             relationships=relationships
         )
 
 
-def process_dataset(conversations_path: Path, news_path: Path, output_dir: Path):
+    def extract_client_profile(self, profile: Dict) -> ExtractionResult:
+        """抽取客戶畫像資料"""
+        # 創建虛擬文件節點
+        doc = Doc(
+            doc_id=profile["client_id"],
+            title=f"客戶畫像: {profile['name']}",
+            source="client_profile",
+            spans=[],
+            created_at=profile["created_at"]
+        )
+
+        # 創建客戶畫像節點
+        client_profile = ClientProfile(
+            client_id=profile["client_id"],
+            name=profile["name"],
+            age_range=profile["age_range"],
+            risk_tolerance=profile["risk_tolerance"],
+            investment_experience=profile["investment_experience"],
+            asset_range=profile["asset_range"],
+            investment_goals=profile["investment_goals"],
+            preferred_products=profile["preferred_products"],
+            life_events=profile["life_events"],
+            occupation=profile.get("occupation"),
+            created_at=profile["created_at"]
+        )
+
+        # 創建對應的 Person 節點（客戶）
+        person = Person(
+            name=profile["name"],
+            role=PersonRole.CLIENT,
+            persona_tags=[profile["risk_tolerance"], profile["investment_experience"]]
+        )
+
+        # 創建 HAS_PROFILE 關係
+        relationships = [
+            Relationship(
+                type=RelationType.HAS_PROFILE,
+                source_id=person.name,
+                target_id=client_profile.client_id,
+                weight=1.0
+            )
+        ]
+
+        return ExtractionResult(
+            doc=doc,
+            persons=[person],
+            events=[],
+            times=[],
+            locations=[],
+            emotions=[],
+            client_profiles=[client_profile],
+            communications=[],
+            relationships=relationships
+        )
+
+    def extract_communication(self, comm: Dict) -> ExtractionResult:
+        """抽取通訊記錄資料"""
+        # 創建文件節點
+        doc = Doc(
+            doc_id=comm["comm_id"],
+            title=f"{comm['type']}記錄: {comm['subject']}",
+            source="communication",
+            spans=[comm["summary"]],
+            created_at=comm["created_at"]
+        )
+
+        # 創建 Communication 節點
+        communication = Communication(
+            comm_id=comm["comm_id"],
+            type=CommunicationType(comm["type"]),
+            direction=comm["direction"],
+            duration=comm.get("duration"),
+            subject=comm.get("subject"),
+            summary=comm["summary"],
+            sentiment_score=comm["sentiment_score"],
+            sentiment_label=EmotionPolarity(comm["sentiment_label"]),
+            key_points=comm.get("key_points", []),
+            action_items=comm.get("action_items", []),
+            created_at=comm["created_at"],
+            completed=comm.get("completed", False)
+        )
+
+        # 創建人員節點
+        advisor = Person(
+            name=comm["advisor"],
+            role=PersonRole.ADVISOR,
+            persona_tags=[]
+        )
+        client = Person(
+            name=comm["client"],
+            role=PersonRole.CLIENT,
+            persona_tags=[]
+        )
+
+        # 創建時間節點
+        time = Time(
+            ts=comm["created_at"],
+            granularity="minute" if comm["type"] == "電話" else "day"
+        )
+
+        # 創建情緒節點
+        emotion = Emotion(
+            polarity=EmotionPolarity(comm["sentiment_label"]),
+            intensity=abs(comm["sentiment_score"]),
+            keywords=comm.get("key_points", [])[:3]  # 取前3個關鍵點作為情緒關鍵字
+        )
+
+        # 建立關係
+        relationships = []
+
+        # INITIATED_BY: Communication -> Person (發起者)
+        initiator = advisor if comm["direction"] in ["去電", "寄件"] else client
+        relationships.append(Relationship(
+            type=RelationType.INITIATED_BY,
+            source_id=comm["comm_id"],
+            target_id=initiator.name,
+            weight=1.0
+        ))
+
+        # RECEIVED_BY: Communication -> Person (接收者)
+        receiver = client if comm["direction"] in ["去電", "寄件"] else advisor
+        relationships.append(Relationship(
+            type=RelationType.RECEIVED_BY,
+            source_id=comm["comm_id"],
+            target_id=receiver.name,
+            weight=1.0
+        ))
+
+        # OCCURS_AT: Communication -> Time
+        relationships.append(Relationship(
+            type=RelationType.OCCURS_AT,
+            source_id=comm["comm_id"],
+            target_id=time.ts,
+            weight=1.0
+        ))
+
+        # FEELS: Communication -> Emotion (通訊記錄的情緒)
+        if abs(comm["sentiment_score"]) > 0.3:  # 情緒明顯時才建立關係
+            relationships.append(Relationship(
+                type=RelationType.FEELS,
+                source_id=comm["comm_id"],
+                target_id=f"{emotion.polarity.value}_{emotion.intensity:.2f}",
+                weight=emotion.intensity
+            ))
+
+        # ABOUT: Doc -> Communication
+        relationships.append(Relationship(
+            type=RelationType.ABOUT,
+            source_id=doc.doc_id,
+            target_id=comm["comm_id"],
+            weight=1.0
+        ))
+
+        # INTERACTS_WITH: Person <-> Person
+        relationships.append(Relationship(
+            type=RelationType.INTERACTS_WITH,
+            source_id=advisor.name,
+            target_id=client.name,
+            weight=1.0
+        ))
+
+        return ExtractionResult(
+            doc=doc,
+            persons=[advisor, client],
+            events=[],
+            times=[time],
+            locations=[],
+            emotions=[emotion],
+            client_profiles=[],
+            communications=[communication],
+            relationships=relationships
+        )
+
+
+def process_dataset(conversations_path: Path, news_path: Path, profiles_path: Path, comms_path: Path, output_dir: Path):
     """處理整個資料集"""
     extractor = SimpleExtractor()
     output_dir.mkdir(exist_ok=True, parents=True)
@@ -330,6 +507,34 @@ def process_dataset(conversations_path: Path, news_path: Path, output_dir: Path)
 
     print(f"✓ 已處理 {len(news_list)} 筆新聞")
 
+    # 處理客戶畫像
+    print("👤 處理客戶畫像資料...")
+    if profiles_path.exists():
+        with open(profiles_path, "r", encoding="utf-8") as f:
+            profiles = json.load(f)
+
+        for profile in profiles:
+            result = extractor.extract_client_profile(profile)
+            results.append(result)
+
+        print(f"✓ 已處理 {len(profiles)} 筆客戶畫像")
+    else:
+        print(f"⚠️  找不到客戶畫像檔案: {profiles_path}")
+
+    # 處理通訊記錄
+    print("📞 處理通訊記錄資料...")
+    if comms_path.exists():
+        with open(comms_path, "r", encoding="utf-8") as f:
+            communications = json.load(f)
+
+        for comm in communications:
+            result = extractor.extract_communication(comm)
+            results.append(result)
+
+        print(f"✓ 已處理 {len(communications)} 筆通訊記錄")
+    else:
+        print(f"⚠️  找不到通訊記錄檔案: {comms_path}")
+
     # 儲存結果
     output_path = output_dir / "extraction_results.json"
     with open(output_path, "w", encoding="utf-8") as f:
@@ -345,10 +550,14 @@ def process_dataset(conversations_path: Path, news_path: Path, output_dir: Path)
 
     total_persons = sum(len(r.persons) for r in results)
     total_events = sum(len(r.events) for r in results)
+    total_profiles = sum(len(r.client_profiles) for r in results)
+    total_comms = sum(len(r.communications) for r in results)
     total_relations = sum(len(r.relationships) for r in results)
 
     print(f"  - {total_persons} 個人員")
     print(f"  - {total_events} 個事件")
+    print(f"  - {total_profiles} 個客戶畫像")
+    print(f"  - {total_comms} 個通訊記錄")
     print(f"  - {total_relations} 個關係")
 
     return results
@@ -359,5 +568,7 @@ if __name__ == "__main__":
     results = process_dataset(
         conversations_path=base_dir / "raw" / "conversations.json",
         news_path=base_dir / "raw" / "news.json",
+        profiles_path=base_dir / "raw" / "client_profiles.json",
+        comms_path=base_dir / "raw" / "communications.json",
         output_dir=base_dir / "processed"
     )

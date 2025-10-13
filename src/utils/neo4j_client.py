@@ -66,6 +66,8 @@ class Neo4jClient:
             "CREATE CONSTRAINT event_id IF NOT EXISTS FOR (e:Event) REQUIRE e.event_id IS UNIQUE",
             "CREATE CONSTRAINT doc_id IF NOT EXISTS FOR (d:Doc) REQUIRE d.doc_id IS UNIQUE",
             "CREATE CONSTRAINT time_ts IF NOT EXISTS FOR (t:Time) REQUIRE t.ts IS UNIQUE",
+            "CREATE CONSTRAINT client_profile_id IF NOT EXISTS FOR (cp:ClientProfile) REQUIRE cp.client_id IS UNIQUE",
+            "CREATE CONSTRAINT comm_id IF NOT EXISTS FOR (c:Communication) REQUIRE c.comm_id IS UNIQUE",
         ]
 
         for constraint in constraints:
@@ -82,6 +84,10 @@ class Neo4jClient:
             "CREATE INDEX event_type IF NOT EXISTS FOR (e:Event) ON (e.type)",
             "CREATE INDEX event_topic IF NOT EXISTS FOR (e:Event) ON (e.topic)",
             "CREATE INDEX doc_source IF NOT EXISTS FOR (d:Doc) ON (d.source)",
+            "CREATE INDEX client_profile_risk IF NOT EXISTS FOR (cp:ClientProfile) ON (cp.risk_tolerance)",
+            "CREATE INDEX client_profile_asset IF NOT EXISTS FOR (cp:ClientProfile) ON (cp.asset_range)",
+            "CREATE INDEX comm_type IF NOT EXISTS FOR (c:Communication) ON (c.type)",
+            "CREATE INDEX comm_sentiment IF NOT EXISTS FOR (c:Communication) ON (c.sentiment_label)",
         ]
 
         for index in indexes:
@@ -105,6 +111,7 @@ class Neo4jClient:
             "persons": "MATCH (p:Person) RETURN count(p) AS count",
             "events": "MATCH (e:Event) RETURN count(e) AS count",
             "docs": "MATCH (d:Doc) RETURN count(d) AS count",
+            "communications": "MATCH (c:Communication) RETURN count(c) AS count",
         }
 
         stats = {}

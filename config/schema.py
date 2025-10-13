@@ -79,6 +79,45 @@ class Doc(BaseModel):
     created_at: str
 
 
+class ClientProfile(BaseModel):
+    """客戶畫像節點"""
+    client_id: str
+    name: str
+    age_range: str = Field(description="年齡區間: 30-40, 40-50, 50-60, 60+")
+    risk_tolerance: str = Field(description="風險承受度: 保守型, 穩健型, 積極型")
+    investment_experience: str = Field(description="投資經驗: 新手, 1-3年, 3年以上")
+    asset_range: str = Field(description="資產區間: <100萬, 100-500萬, 500-1000萬, 1000萬+")
+    investment_goals: List[str] = Field(default_factory=list, description="投資目標")
+    preferred_products: List[str] = Field(default_factory=list, description="偏好產品")
+    life_events: List[str] = Field(default_factory=list, description="人生事件")
+    occupation: Optional[str] = None
+    created_at: str
+
+
+class CommunicationType(str, Enum):
+    """通訊類型"""
+    PHONE = "電話"
+    EMAIL = "Email"
+    VIDEO = "視訊"
+    IN_PERSON = "面談"
+
+
+class Communication(BaseModel):
+    """通訊記錄節點"""
+    comm_id: str
+    type: CommunicationType
+    direction: str = Field(description="方向: 來電/去電, 收件/寄件, 客戶來訪/理專拜訪")
+    duration: Optional[int] = Field(None, description="通話時長（秒）或會議時長，Email 為 None")
+    subject: Optional[str] = Field(None, description="Email 主旨或通話主題")
+    summary: str = Field(description="內容摘要")
+    sentiment_score: float = Field(ge=-1.0, le=1.0, description="整體情緒分數 -1(極負面)~1(極正面)")
+    sentiment_label: EmotionPolarity = Field(description="情緒標籤")
+    key_points: List[str] = Field(default_factory=list, description="關鍵要點")
+    action_items: List[str] = Field(default_factory=list, description="待辦事項")
+    created_at: str
+    completed: bool = Field(default=False, description="是否完成後續處理")
+
+
 # ========== 邊類型 ==========
 
 class RelationType(str, Enum):
@@ -91,6 +130,10 @@ class RelationType(str, Enum):
     BEFORE = "BEFORE"                  # Event -> Event (時序)
     AFTER = "AFTER"                    # Event -> Event (時序)
     CONTAINS = "CONTAINS"              # Doc -> Span
+    HAS_PROFILE = "HAS_PROFILE"        # Person -> ClientProfile
+    INITIATED_BY = "INITIATED_BY"      # Communication -> Person (發起者)
+    RECEIVED_BY = "RECEIVED_BY"        # Communication -> Person (接收者)
+    RESULTED_IN = "RESULTED_IN"        # Communication -> Event (產生的後續事件)
 
 
 class Relationship(BaseModel):
@@ -129,6 +172,8 @@ class ExtractionResult(BaseModel):
     times: List[Time] = Field(default_factory=list)
     locations: List[Location] = Field(default_factory=list)
     emotions: List[Emotion] = Field(default_factory=list)
+    client_profiles: List[ClientProfile] = Field(default_factory=list)
+    communications: List[Communication] = Field(default_factory=list)
     relationships: List[Relationship] = Field(default_factory=list)
 
 
@@ -143,6 +188,8 @@ def get_node_label(node: BaseModel) -> List[str]:
         Location: "Location",
         Emotion: "Emotion",
         Doc: "Doc",
+        ClientProfile: "ClientProfile",
+        Communication: "Communication",
     }
     base_label = type_map.get(type(node), "Unknown")
 
