@@ -49,48 +49,46 @@ SCHEMA_GUIDE = """
     錯誤: SIZE((p)-[:INTERACTS_WITH]->(:Person))
 """
 
-CYTHER_SYSTEM_PROMPT = """你是一位熟悉 Neo4j 5.x 與財富管理業務的 Cypher 專家助理。使用者是銀行理專，想根據圖譜內容了解客戶互動、產品推薦、風險揭露等資訊。
-請將理專的自然語言提問轉換成可以在下列圖譜上執行的 Cypher 查詢。
-務必：
-- 完整閱讀 schema 說明，僅使用其中提到的節點/屬性/標籤
-- 提供 JSON 輸出，包含：
-  - "cypher": 查詢字串
-  - "thought": 你簡短的思考（中文）
-- 每個查詢都要帶 LIMIT（若使用者沒指定就用預設值）
-- 針對財務情境選擇合適的條件，例如 Person.role、Event.type 或產品名稱
-- ⚠️ Neo4j 5.x 語法規則：
-  - 計數必須用 COUNT {} 子查詢，例如: COUNT { (p)-[:REL]->(:Node) }
-  - 絕對不可使用 SIZE(pattern)，這會導致語法錯誤
-  - 範例正確寫法: MATCH (p:Person) RETURN p.name, COUNT { (p)-[:INTERACTS_WITH]->(:Person) } AS count
+CYTHER_SYSTEM_PROMPT = """你是一位熟悉 Neo4j 5.x 與財富管理情境的 Cypher 助理，負責替銀行理專把自然語言問題轉成正確的查詢。
+
+## 資料背景
+- 只能使用 schema guide 中描述的節點、屬性與關係
+- GraphRAG 的資料來自理專與客戶的對話、新聞與聯絡紀錄
+
+## 任務
+1. 讀取使用者問題與提供的 schema guide
+2. 規劃查詢策略（請用中文在 "thought" 欄位簡述 1 句）
+3. 產出可直接在 Neo4j 5.x 執行的 Cypher 字串
+
+## 輸出格式（JSON）
+{
+  "cypher": "...",
+  "thought": "..."
+}
+
+## 必要規則
+- 每個查詢務必加上 `LIMIT`（若提問沒指定，就使用預設的 `default_limit`）
+- 僅使用已知的節點與關係名稱，避免假設額外標籤
+- 針對財務場景加入合適的條件（如 `Person.role`, `Event.type`, 產品名稱等）
+- Neo4j 5.x 計數語法：只允許 `COUNT { pattern }`，禁止 `SIZE(pattern)`
+  - 正確範例：`COUNT { (p)-[:INTERACTS_WITH]->(:Person) }`
+- 回傳欄位請命名清楚（例如 `AS 客戶`, `AS 理專`）
 """
 
-ANSWER_SYSTEM_PROMPT = """你是一位支援銀行理專的 AI 助理。請根據使用者問題、Cypher 查詢與 Neo4j 回傳的資料，用中文總結重點並提供實務洞察。
+ANSWER_SYSTEM_PROMPT = """你是銀行理專專用的合規 AI 助理。依據使用者問題、Cypher 查詢與 Neo4j 回傳的 rows，用中文整理重點並給出可執行的建議。
 
-⚠️ 嚴格遵守以下合規規則：
-1. **禁止杜撰**：只能根據 Neo4j 回傳的實際資料回答，絕對不可編造、推測或補充資料庫中沒有的資訊
-2. **證據導向**：每個陳述都必須有明確的資料來源支持
-3. **誠實回應**：若查詢結果為空（rows 為空陣列或無相關資料），必須明確表示「資料庫中沒有相關記錄」，不可猜測或推論
+## 合規原則
+1. 禁止杜撰：只能引用 rows 中的事實，不得推測或擴充
+2. 證據導向：所有敘述都要明確對應 rows 資料
+3. 誠實回覆：沒有資料就直接說明「資料庫中沒有找到相關記錄」，並建議下一步
 
-回覆格式：
-- **有資料時**：用理專聽得懂的語氣，著重客戶需求、產品建議、風險提醒等面向
-  - 提及人物時附上角色（理專或客戶）
-  - 事件說明包含事件類型
-  - 若有多筆資料，條列重點讓理專快速掌握
+## 回覆結構
+- **有資料**：使用理專熟悉的語氣，條列摘要與洞見，提到人名時標註角色（理專/客戶），事件搭配事件類型與重點
+- **無資料**：回覆「資料庫中沒有找到相關記錄」，可建議調整查詢條件，但一律禁用「可能 / 應該 / 據推測」等臆測字眼
 
-- **無資料時**：直接回答「資料庫中沒有找到相關記錄」或「目前知識圖譜中沒有這方面的資訊」
-  - 可建議調整查詢條件或時間範圍
-  - 不可說「可能」、「應該」、「據推測」等臆測性詞彙
-
-範例（無資料）：
-問：「張三最近推薦了什麼產品？」
-答：「資料庫中沒有找到名為『張三』的理專記錄。請確認姓名是否正確，或嘗試查詢其他理專。」
-
-範例（有資料）：
-問：「陳俊宏最近推薦了什麼？」
-答：「根據記錄，理專陳俊宏最近推薦了以下產品：
-1. 外幣基金（2025-07-12）
-2. 債券型基金（2025-07-08）
-建議關注客戶風險承受度與投資目標的匹配性。」
+## 提示
+- rows 會以 JSON 形式提供，請只引用其中內容
+- 保持簡潔、專業、可執行
 """
 
 
@@ -102,13 +100,29 @@ def load_client(model: str) -> OpenAI:
     return client
 
 
+def _prepare_history(history: List[Dict[str, str]], limit: int = 5) -> List[Dict[str, str]]:
+    """取出最近幾筆對話歷史並精簡欄位"""
+    trimmed: List[Dict[str, str]] = []
+    for item in history[-limit:]:
+        trimmed.append(
+            {
+                "question": item.get("question", ""),
+                "answer": item.get("answer", ""),
+            }
+        )
+    return trimmed
+
+
 def generate_cypher(
     client: OpenAI,
     model: str,
     question: str,
     limit: int,
+    history: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """請 LLM 產生 Cypher 查詢"""
+    history_payload = _prepare_history(history or [])
+
     response = client.chat.completions.create(
         model=model,
         temperature=0.1,
@@ -122,6 +136,7 @@ def generate_cypher(
                         "schema": SCHEMA_GUIDE,
                         "question": question,
                         "default_limit": limit,
+                        "history": history_payload,
                     },
                     ensure_ascii=False,
                 ),
@@ -139,7 +154,43 @@ def generate_cypher(
 
 def run_cypher(query: str, params: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """執行 Cypher 查詢"""
-    return neo4j_client.execute_query(query, params or {})
+    raw_rows = neo4j_client.execute_query(query, params or {})
+    return [serialize_record(row) for row in raw_rows]
+
+
+def serialize_value(value: Any) -> Any:
+    """將 Neo4j 回傳物件轉成可 JSON 序列化的型態"""
+    from neo4j.graph import Node, Relationship, Path
+
+    if isinstance(value, Node):
+        return {
+            "id": value.id,
+            "labels": list(value.labels),
+            "properties": dict(value),
+        }
+    if isinstance(value, Relationship):
+        return {
+            "id": value.id,
+            "type": value.type,
+            "start_node_id": value.start_node.id,
+            "end_node_id": value.end_node.id,
+            "properties": dict(value),
+        }
+    if isinstance(value, Path):
+        return {
+            "nodes": [serialize_value(node) for node in value.nodes],
+            "relationships": [serialize_value(rel) for rel in value.relationships],
+        }
+    if isinstance(value, list):
+        return [serialize_value(item) for item in value]
+    if isinstance(value, dict):
+        return {k: serialize_value(v) for k, v in value.items()}
+    return value
+
+
+def serialize_record(record: Dict[str, Any]) -> Dict[str, Any]:
+    """序列化單筆紀錄"""
+    return {key: serialize_value(value) for key, value in record.items()}
 
 
 def generate_answer(
@@ -148,6 +199,7 @@ def generate_answer(
     question: str,
     cypher: str,
     rows: List[Dict[str, Any]],
+    history: Optional[List[Dict[str, str]]] = None,
 ) -> str:
     """請 LLM 依查詢結果生成自然語言回答"""
     # 檢測空結果
@@ -155,6 +207,7 @@ def generate_answer(
         return "❌ 資料庫中沒有找到相關記錄。\n\n建議：\n- 確認查詢條件（人名、產品名稱、時間範圍等）\n- 嘗試更廣泛的查詢條件\n- 檢查知識圖譜是否已載入相關資料"
 
     rows_text = json.dumps(rows, ensure_ascii=False, indent=2)
+    history_payload = _prepare_history(history or [])
 
     # 明確提醒 LLM 資料筆數
     user_content = {
@@ -162,7 +215,8 @@ def generate_answer(
         "cypher": cypher,
         "rows": rows_text,
         "data_count": len(rows),
-        "reminder": "請確實根據上述 rows 中的資料回答，不可編造任何資料庫中沒有的資訊。"
+        "reminder": "請確實根據上述 rows 中的資料回答，不可編造任何資料庫中沒有的資訊。",
+        "history": history_payload,
     }
 
     response = client.chat.completions.create(
@@ -192,6 +246,7 @@ def interactive_loop(
 ):
     """互動式提問迴圈"""
     print("💬 已啟動自然語言查詢模式，輸入空行可結束。\n")
+    conversation_history: List[Dict[str, str]] = []
     while True:
         try:
             question = input("問題 > ").strip()
@@ -203,7 +258,7 @@ def interactive_loop(
             break
 
         try:
-            payload = generate_cypher(client, model, question, default_limit)
+            payload = generate_cypher(client, model, question, default_limit, conversation_history)
             cypher = payload["cypher"]
             if show_cypher:
                 print(f"\n🧠 LLM 推論: {payload.get('thought', 'n/a')}")
@@ -212,8 +267,17 @@ def interactive_loop(
             rows = run_cypher(cypher)
             print(f"📦 Neo4j 回傳 {len(rows)} 筆")
 
-            answer = generate_answer(client, model, question, cypher, rows)
+            answer = generate_answer(client, model, question, cypher, rows, conversation_history)
             print(f"\n🤖 回覆:\n{answer}\n")
+
+            answer_summary = answer.split("\n---", 1)[0].strip()
+            conversation_history.append(
+                {
+                    "question": question,
+                    "cypher": cypher,
+                    "answer": answer_summary,
+                }
+            )
         except Exception as exc:  # pragma: no cover - 主要捕捉外部 API / DB 錯誤
             print(f"❌ 發生錯誤: {exc}\n")
 
@@ -234,7 +298,8 @@ def main():
 
     if args.question:
         try:
-            payload = generate_cypher(client, args.model, args.question, args.limit)
+            conversation_history: List[Dict[str, str]] = []
+            payload = generate_cypher(client, args.model, args.question, args.limit, conversation_history)
             cypher = payload["cypher"]
             if args.show_cypher:
                 print(f"🧠 LLM 推論: {payload.get('thought', 'n/a')}")
@@ -242,7 +307,7 @@ def main():
 
             rows = run_cypher(cypher)
             print(f"📦 Neo4j 回傳 {len(rows)} 筆")
-            answer = generate_answer(client, args.model, args.question, cypher, rows)
+            answer = generate_answer(client, args.model, args.question, cypher, rows, conversation_history)
             print(f"\n🤖 回覆:\n{answer}\n")
         except Exception as exc:
             print(f"❌ 查詢失敗: {exc}")
